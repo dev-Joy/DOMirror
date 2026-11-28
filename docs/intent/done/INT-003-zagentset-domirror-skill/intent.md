@@ -1,10 +1,10 @@
 ---
 id: INT-003
 title: zAgentSet용 DOMirror 스킬·서브에이전트 연동
-status: planned
+status: done
 priority: P2
 created: 2026-11-17
-updated: 2026-11-28
+updated: 2026-11-29
 updated_at: 2026-11-28T14:48:27+09:00
 ---
 
@@ -50,4 +50,9 @@ updated_at: 2026-11-28T14:48:27+09:00
 - [x] zAgentSet 원본 저장소의 경로와 배포(sync) 방식은 무엇이며, 이 intent의 구현·검증을 그 저장소에서 진행하는가? → 답변: zAgentSet 원본 저장소(`~/dev-Joy/zAgentSet`, `src/skills/`)에서 구현하고 sync로 배포 — DOMirror에는 요구 기록만 유지 (2026-11-17)
 
 ## 작업 (Tasks)
-- [ ] T-01 [P2] (착수 시 분해 예정)
+- [x] T-01 [P2] z_skill_domirror 스킬 작성·목록 3곳 등재(zAgentSet 커밋 2eb2ea5) (2026-11-29)
+
+## 결과
+- 완료일: 2026-11-29 — zAgentSet `z_skill_domirror` 스킬 추가(커밋 `2eb2ea5`, 4파일 +83/-0), 게이트 필수(하드) 2-pass PASS_WITH_NOTES.
+- AC-5 배포(`update.sh` sync) 미수행 상태에서 사용자 판단으로 done 전이(plan §4 조건, R-3 prune 리스크로 보류).
+- 상세: [result.md](result.md)
