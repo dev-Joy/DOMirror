@@ -32,10 +32,11 @@ export interface RuntimeDescription {
   fallbackFrom?: string;
 }
 
-/** Fiber tag 상수(react-reconciler). 0 함수, 1 클래스, 3 HostRoot, 11 forwardRef, 14 memo, 15 simpleMemo. */
+/** Fiber tag 상수(react-reconciler). 0 함수, 1 클래스, 3 HostRoot, 5 HostComponent, 11 forwardRef, 14 memo, 15 simpleMemo. */
 const FUNCTION_COMPONENT = 0;
 const CLASS_COMPONENT = 1;
 const HOST_ROOT = 3;
+export const HOST_COMPONENT = 5;
 const FORWARD_REF = 11;
 const MEMO_COMPONENT = 14;
 const SIMPLE_MEMO_COMPONENT = 15;
@@ -47,6 +48,11 @@ const COMPONENT_TAGS = new Set([
   MEMO_COMPONENT,
   SIMPLE_MEMO_COMPONENT,
 ]);
+
+/** 함수·클래스·forwardRef·memo 등 사용자 React 컴포넌트 Fiber tag인지 판별한다. */
+export function isComponentTag(tag: number): boolean {
+  return COMPONENT_TAGS.has(tag);
+}
 
 const FIBER_KEY_PREFIX = '__reactFiber$';
 const SOURCE_EXTENSION = /\.(?:tsx|ts|jsx|js)$/;

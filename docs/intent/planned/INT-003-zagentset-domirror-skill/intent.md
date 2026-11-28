@@ -4,8 +4,8 @@ title: zAgentSet용 DOMirror 스킬·서브에이전트 연동
 status: planned
 priority: P2
 created: 2026-11-17
-updated: 2026-11-17
-updated_at: 2026-11-17T15:48:19+09:00
+updated: 2026-11-28
+updated_at: 2026-11-28T14:48:27+09:00
 ---
 
 # Intent: zAgentSet용 DOMirror 스킬·서브에이전트 연동
@@ -21,13 +21,13 @@ updated_at: 2026-11-17T15:48:19+09:00
 ## 영향 사용자 및 시스템 (Affected users and systems)
 - 사용자: DOMirror 사용자 중 zAgentSet을 쓰는 개발자.
 - zAgentSet(저장소 밖): 배포본 `~/.zAgentSet/{agents,config,mcp,prompts,skills}`. 현재 `skills/`에 DOMirror 관련 스킬 0건(`find ~/.zAgentSet -iname '*domirror*'` 결과 없음, 2026-11-17).
-- DOMirror 로컬 MCP 서버: 도구 `list_pending_changes`(`packages/server/src/mcp.ts:24`), `mark_changes_applied`(`packages/server/src/mcp.ts:37`). 서버 등록 방법은 `README.md:126`(「4. Claude Code에 서버 등록」).
-- 반영 결과 자동 확인 워크플로(INT-002): `README.md:154`(「반영 결과 자동 확인 (선택: chrome-devtools-mcp)」).
+- DOMirror 로컬 MCP 서버: 도구 `list_pending_changes`(`packages/server/src/mcp.ts:26`), `mark_changes_applied`(`packages/server/src/mcp.ts:41`). 서버 등록 방법은 `README.md:130`(「4. Claude Code에 서버 등록」).
+- 반영 결과 자동 확인 워크플로(INT-002): `README.md:171`(「반영 결과 자동 확인 (선택: chrome-devtools-mcp)」).
 
 ## 제약 (Constraints)
 - 스킬·서브에이전트의 실체는 이 저장소(DOMirror) 밖 `~/.zAgentSet`에 위치한다. `~/.zAgentSet`은 git 저장소가 아닌 배포본이며(`git rev-parse` 실패) 원본 저장소 경로는 미확인이다.
 - zAgentSet의 스킬·에이전트 경로(`src/skills/`·`src/agents/`) 실질 변경은 전역 규칙상 §A 3호(②) `필수(하드)` 게이트 대상이다(`~/.claude/CLAUDE.md` §A).
-- DOMirror 서버 계약(MCP 도구 2개·입출력 스키마)을 바꾸지 않는 것을 기본 전제로 한다(바꿔야 하면 별도 결정).
+- DOMirror 서버 계약(MCP 도구 2개·입출력 스키마)을 바꾸지 않는 것을 기본 전제로 한다(바꿔야 하면 별도 결정). (서버 측 추가형 선택 필드 warning 등은 D-03에 따라 소비만 한다)
 - 일정·보안: (제약 없음 또는 미확정)
 
 ## 배경 · 결정 · 참조 (Context handoff)
@@ -35,7 +35,8 @@ updated_at: 2026-11-17T15:48:19+09:00
 - 원 요구(이어서): IDEA-20261115-02 "zAgentSet(~/.zAgentSet)에 DOMirror용 스킬(가칭 z_skills_domirror)을 추가하고 필요 시 전용 서브에이전트로 브라우저 CSS 수정을 소스에 반영" (출처: _ideas IDEA-20261115-02)
 - D-01: IDEA-20261115-01·02를 1개 intent로 병합 — 근거: 02가 01의 구체화이며 INBOX에도 `(중복? 기존 1번째 줄)`로 표기되어 있어 중복 파일 금지 원칙 적용 / 폐기 대안: 아이디어별 intent 2개
 - D-02: 우선순위 P2 — 근거: 사용자 미지정, 긴급 표현 없음
-- 참조: `packages/server/src/mcp.ts:24` `list_pending_changes`·`:37` `mark_changes_applied` 등록, `README.md:283` 위치 검증 없음(에이전트가 `selectorHint`·`before`로 대조할 책임)
+- D-03: DOMirror MCP 현행 계약(INT-007 커밋 40cbaa6, 2026-11-18 이후)의 선택 필드 warning{code:'protected-area'}(및 source.protected?, instanceCount?)를 스킬 전제 계약에 포함하고, warning이 있는 pending 항목은 자동 반영하지 않고 skipped(판단 필요 — 보호 영역)로 보고한다 — 근거: 서버 도구 설명(packages/server/src/mcp.ts:32)이 보호 영역 원본 수정 전 사용자 확인을 요구하나 스킬은 HITL 없음(spec Q-2) / 폐기 대안: 규칙 미포함(보호 영역 자동 수정 위험) / 사용자 확정 2026-11-28
+- 참조: `packages/server/src/mcp.ts:26` `list_pending_changes`·`:41` `mark_changes_applied` 등록, `README.md:313` 위치 검증 없음(에이전트가 `selectorHint`·`before`로 대조할 책임)
 - 범위 밖·전제: DOMirror 익스텐션·플러그인·서버 기능 변경은 범위 밖. "zAgentSkill"은 zAgentSet을 가리키는 것으로 보이나 미확인(미해결 질문)
 - 환경·재현: macOS(Darwin 25.6.0), zsh, `~/.zAgentSet` 배포본(비 git). 재현 명령·실측 수치 없음
 - 인계 지시: 미해결 질문 확정 후 `z_skill_intent_to_specplan`. spec 착수 시 첫 행동은 zAgentSet 원본 저장소 위치와 기존 스킬 규약(`z_skill_*` 명명·SKILL.md 형식) 확인

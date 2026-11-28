@@ -1,10 +1,16 @@
-import { BRIDGE_CHANNEL } from '@domirror/shared';
-import { describe, expect, it } from 'vitest';
+import { BRIDGE_CHANNEL, BRIDGE_MARKER_ATTR } from '@domirror/shared';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  cancelTreeRequests,
+  clearComponentTreeCache,
   isBridgeLayersResult,
   isBridgeResult,
+  isTreeMarkResult,
+  isTreeSnapshotResult,
+  resolveTreeNodeElement,
   toRuntimeBridgeResult,
   type BridgeResultMessage,
+  type TreeMarkRequestMessage,
 } from '../src/runtime-bridge.js';
 
 const ID = 'dm-abc-1';
@@ -185,5 +191,171 @@ describe('isBridgeLayersResult (INT-014 NFR-4)', () => {
 
   it('기존 isBridgeResult는 inspect-layers:result 메시지를 거부해 프로토콜을 격리한다', () => {
     expect(isBridgeResult(validLayersMessage, layersId)).toBe(false);
+  });
+});
+
+describe('isTreeSnapshotResult / isTreeMarkResult (INT-015)', () => {
+  const treeId = 'dm-tree-1';
+  const markId = 'dm-mark-1';
+
+  const validTreeMessage = {
+    channel: BRIDGE_CHANNEL,
+    type: 'tree:result',
+    id: treeId,
+    supported: true,
+    rootIds: ['n0'],
+    nodes: [
+      { id: 'n0', name: 'App', parentId: null, childrenIds: ['n1'], instanceCount: 1, hasDom: true },
+      { id: 'n1', name: 'Card', parentId: 'n0', childrenIds: [], instanceCount: 2, hasDom: true },
+    ],
+    selectedNodeId: 'n1',
+    truncated: false,
+  };
+
+  const validMarkFound = {
+    channel: BRIDGE_CHANNEL,
+    type: 'tree:mark:result',
+    id: markId,
+    found: true,
+  };
+
+  const validMarkMissing = {
+    channel: BRIDGE_CHANNEL,
+    type: 'tree:mark:result',
+    id: markId,
+    found: false,
+    reason: 'stale-snapshot',
+  };
+
+  it('정상 트리 스냅샷·마킹 응답을 통과시킨다', () => {
+    expect(isTreeSnapshotResult(validTreeMessage, treeId)).toBe(true);
+    expect(isTreeMarkResult(validMarkFound, markId)).toBe(true);
+    expect(isTreeMarkResult(validMarkMissing, markId)).toBe(true);
+  });
+
+  it('채널·type·id·필드 형식이 틀리면 위조 응답으로 거부한다', () => {
+    expect(isTreeSnapshotResult({ ...validTreeMessage, channel: 'domirror:other' }, treeId)).toBe(false);
+    expect(isTreeSnapshotResult({ ...validTreeMessage, type: 'inspect:result' }, treeId)).toBe(false);
+    expect(isTreeSnapshotResult(validTreeMessage, 'dm-tree-2')).toBe(false);
+    expect(isTreeSnapshotResult({ ...validTreeMessage, nodes: [{ id: 'n0' }] }, treeId)).toBe(false);
+    expect(isTreeSnapshotResult(null, treeId)).toBe(false);
+
+    expect(isTreeMarkResult({ ...validMarkFound, channel: 'domirror:other' }, markId)).toBe(false);
+    expect(isTreeMarkResult({ ...validMarkFound, type: 'tree:result' }, markId)).toBe(false);
+    expect(isTreeMarkResult(validMarkFound, 'dm-mark-2')).toBe(false);
+    expect(isTreeMarkResult({ ...validMarkFound, found: 'yes' }, markId)).toBe(false);
+    expect(isTreeMarkResult({ ...validMarkMissing, reason: 'unknown' }, markId)).toBe(false);
+    expect(isTreeMarkResult(null, markId)).toBe(false);
+  });
+
+  it('다른 브리지 메시지 타입 간 프로토콜을 격리한다', () => {
+    expect(isBridgeResult(validTreeMessage, treeId)).toBe(false);
+    expect(isBridgeLayersResult(validTreeMessage, treeId)).toBe(false);
+    expect(isTreeMarkResult(validTreeMessage, treeId)).toBe(false);
+    expect(isTreeSnapshotResult(validMarkFound, markId)).toBe(false);
+    expect(isTreeSnapshotResult(validResult, ID)).toBe(false);
+    expect(isTreeMarkResult(validResult, ID)).toBe(false);
+  });
+});
+
+describe('resolveTreeNodeElement — 취소·타임아웃 구분 및 지연 마커 회수 (INT-015 NFR-3·E-7)', () => {
+  function setupFakeDom() {
+    const listeners = new Set<(event: MessageEvent) => void>();
+    const posted: unknown[] = [];
+    const attrs = new Map<string, string>();
+
+    const fakeEl = {
+      isConnected: true,
+      getAttribute: (name: string) => attrs.get(name) ?? null,
+      setAttribute: (name: string, value: string) => {
+        attrs.set(name, value);
+      },
+      removeAttribute: (name: string) => {
+        attrs.delete(name);
+      },
+    };
+
+    const fakeWindow = {
+      addEventListener: (type: string, fn: (event: MessageEvent) => void) => {
+        if (type === 'message') listeners.add(fn);
+      },
+      removeEventListener: (type: string, fn: (event: MessageEvent) => void) => {
+        if (type === 'message') listeners.delete(fn);
+      },
+      postMessage: (data: unknown) => {
+        posted.push(data);
+      },
+    };
+
+    const fakeDocument = {
+      querySelector: (selector: string) => {
+        const value = attrs.get(BRIDGE_MARKER_ATTR);
+        if (value !== undefined && selector === `[${BRIDGE_MARKER_ATTR}="${value}"]`) {
+          return fakeEl;
+        }
+        return null;
+      },
+    };
+
+    vi.stubGlobal('window', fakeWindow);
+    vi.stubGlobal('document', fakeDocument);
+
+    const dispatchMessage = (data: unknown) => {
+      const event = { source: fakeWindow, data } as unknown as MessageEvent;
+      for (const listener of Array.from(listeners)) listener(event);
+    };
+
+    return { listeners, posted, attrs, fakeEl, dispatchMessage };
+  }
+
+  afterEach(() => {
+    cancelTreeRequests();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it('취소 시 reason: cancelled를 반환하고, 이후 늦게 도착한 tree:mark:result의 마커를 즉시 회수한다', async () => {
+    const { listeners, posted, attrs, fakeEl, dispatchMessage } = setupFakeDom();
+
+    const promise = resolveTreeNodeElement('n1', 500);
+    const req = posted.find((m) => (m as { type?: unknown }).type === 'tree:mark') as TreeMarkRequestMessage;
+    expect(req).toBeDefined();
+
+    cancelTreeRequests();
+    await expect(promise).resolves.toEqual({ element: null, reason: 'cancelled' });
+
+    // 비동기 다음 틱에 page-bridge가 마커를 찍고 응답하는 경합 시뮬레이션
+    fakeEl.setAttribute(BRIDGE_MARKER_ATTR, req.marker);
+    expect(attrs.get(BRIDGE_MARKER_ATTR)).toBe(req.marker);
+
+    dispatchMessage({ channel: BRIDGE_CHANNEL, type: 'tree:mark:result', id: req.id, found: true });
+
+    expect(attrs.has(BRIDGE_MARKER_ATTR)).toBe(false);
+    expect(listeners.size).toBe(0);
+  });
+
+  it('타임아웃 시 reason: timeout을 반환하고, 이후 늦게 도착한 tree:mark:result의 마커를 즉시 회수한다', async () => {
+    vi.useFakeTimers();
+    const { listeners, posted, attrs, fakeEl, dispatchMessage } = setupFakeDom();
+
+    const promise = resolveTreeNodeElement('n2', 100);
+    const req = posted.find((m) => (m as { type?: unknown }).type === 'tree:mark') as TreeMarkRequestMessage;
+    expect(req).toBeDefined();
+
+    vi.advanceTimersByTime(100);
+    await expect(promise).resolves.toEqual({ element: null, reason: 'timeout' });
+
+    // 타임아웃 직후 늦게 도착한 마커·응답
+    fakeEl.setAttribute(BRIDGE_MARKER_ATTR, req.marker);
+    dispatchMessage({ channel: BRIDGE_CHANNEL, type: 'tree:mark:result', id: req.id, found: true });
+
+    expect(attrs.has(BRIDGE_MARKER_ATTR)).toBe(false);
+    expect(listeners.size).toBe(0);
+  });
+
+  it('clearComponentTreeCache는 MAIN world 브리지에 tree:clear 메시지를 전송한다', () => {
+    const { posted } = setupFakeDom();
+    clearComponentTreeCache();
+    expect(posted).toEqual([{ channel: BRIDGE_CHANNEL, type: 'tree:clear' }]);
   });
 });

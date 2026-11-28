@@ -1,16 +1,17 @@
 # Intent Index
 > 이 파일은 `docs/intent/` 폴더 스캔 결과로 재작성되는 대장입니다. 직접 편집하지 않습니다.
-> Last updated: 2026-11-28
+> Last updated: 2026-11-29
 
 ## 요약
 | 상태 | planned | active | hold | done | **합계** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| 건수 | 1 | 0 | 0 | 12 | **13** |
+| 건수 | 2 | 0 | 0 | 14 | **16** |
 
 ## Planned (미착수)
 | ID | 제목 | 우선순위 | 태스크 | 갱신 |
 | :--- | :--- | :--- | :--- | :--- |
-| [INT-003](planned/INT-003-zagentset-domirror-skill/intent.md) | zAgentSet용 DOMirror 스킬·서브에이전트 연동 | P2 | 0/1 | 2026-11-17 |
+| [INT-003](planned/INT-003-zagentset-domirror-skill/intent.md) | zAgentSet용 DOMirror 스킬·서브에이전트 연동 | P2 | 0/1 | 2026-11-28 |
+| [INT-016](planned/INT-016-live-props-inspector/intent.md) | 실시간 중첩 Props 인스펙터 및 런타임 맥락 보강 | P2 | 0/1 | 2026-11-28 |
 
 ## Active (작업 중)
 | ID | 제목 | 우선순위 | 태스크 | 갱신 |
@@ -35,3 +36,5 @@
 | [INT-011](done/INT-011-react-runtime-locate-prompt-fix/intent.md) | React 런타임·DevTools 연동 컴포넌트 위치 찾기와 프롬프트 기반 소스 수정 | 2026-11-20 | main world 브리지로 DevTools hook 우선·fiber 폴백 위치 탐색(컴포넌트명·정의/호출부·계층·`라인 미확인`), 코멘트 `component` optional 계약·MCP 설명·README 반영 흐름 추가. lint·typecheck·test(33 files/407 tests)·build Exit 0, 예제 브라우저 실측, 게이트 필수(하드) 2-pass PASS_WITH_NOTES(커밋 `1bdcbd3`) ([result.md](done/INT-011-react-runtime-locate-prompt-fix/result.md)) |
 | [INT-012](done/INT-012-component-props-instance-count/intent.md) | 선택 컴포넌트의 props 표시와 화면 렌더 인스턴스 수(수정 영향 범위) 안내 | 2026-11-25 | 패널·AI 프롬프트에 props 요약(민감 키 마스킹)과 fiber 기준 인스턴스 수 표시, 변경 내역 선택 필드 `instanceCount`를 `list_pending_changes`로 노출(코멘트 계약 diff 0). lint·typecheck·test(36 files/458 tests)·build exit 0, 게이트 필수(하드) 2-pass+재판정 PASS_WITH_NOTES(커밋 `6d74461`) ([result.md](done/INT-012-component-props-instance-count/result.md)) |
 | [INT-013](done/INT-013-react-runtime-fallback-prompt-ux/intent.md) | CRA·UI 라이브러리 환경 React 런타임 위치 폴백 및 AI 프롬프트 복사 개선 | 2026-11-28 | 라이브러리 컴포넌트 선택 시 상위 사용자 컴포넌트 런타임 위치 폴백, 플러그인 없는 앱의 CSS 변경 source 런타임 폴백·선택 필드 `precision` MCP 전송, 피커 `html`/`body` 차단·복사 버튼 2개 분리. lint·typecheck·test(36 files/488 passed)·build exit 0, Playwright AC-7~AC-10 Pass, 게이트 필수(하드) 2-pass PASS_WITH_NOTES(커밋 `d808cf7`) ([result.md](done/INT-013-react-runtime-fallback-prompt-ux/result.md)) |
+| [INT-014](done/INT-014-3d-exploded-layer-view/intent.md) | 3D 컴포넌트 레이어 분해도(Exploded 3D Layers) 시각화 및 편집 연동 | 2026-11-28 | `<domirror-panel>` Shadow DOM 순수 CSS 3D 레이어 모달(React Fiber·DOM 폴백 레이어, 회전·줌·깊이·Reset/Refresh), Pick-to-Inspect로 CSS 편집·코멘트·복사·MCP 연동, 외부 의존성 0·`@domirror/shared` 무변경·페이지 DOM 무침습. typecheck·lint·build·test(38 files/510 passed) exit 0, ego-browser Fiber 10개·DOM 폴백 13개 레이어·콘솔 에러 0건, 게이트 필수(하드) 2-pass PASS_WITH_NOTES(커밋 `fd6eb05`) ([result.md](done/INT-014-3d-exploded-layer-view/result.md)) |
+| [INT-015](done/INT-015-interactive-component-tree-subtree/intent.md) | 인터랙티브 컴포넌트 트리·서브트리 집중 및 양방향 선택 | 2026-11-29 | `<domirror-panel>` 내부 `속성`/`트리` 탭 통합(비-React 시 `트리` 탭 비활성화), 순수 TS·`textContent` 전용 React Fiber 트리 탐색·`×N` 배지·검색·서브트리 집중/브레드크럼, 호버 프리뷰·화면↔트리 양방향 선택 및 `EditSession.select` 편집·코멘트·프롬프트·MCP 연동(외부 의존성 0·`panel.ts`/`constants.ts`/`packages/server` 무변경). lint·typecheck·test(40 files/537 passed)·build exit 0, ego-browser AC-1~AC-7 전수 PASS·콘솔 에러 0건, 게이트 필수(하드) 2-pass PASS ([result.md](done/INT-015-interactive-component-tree-subtree/result.md)) |

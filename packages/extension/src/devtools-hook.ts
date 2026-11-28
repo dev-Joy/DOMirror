@@ -39,31 +39,41 @@ export function findFiberByStateNode(
 }
 
 /**
- * 등록된 renderer의 root들을 훑어 대상 요소의 fiber를 찾는다.
- * renderer가 없거나 roots를 얻지 못하면(미설치·주입 시점 차이) null이다(E-2).
+ * 등록된 renderer의 현재 커밋 Fiber root 목록을 중복 없이 수집한다.
+ * hook이 없거나 비공개 API 예외가 나면 빈 배열을 돌려준다.
  */
-export function fiberFromDevtools(hook: DevtoolsHook | null | undefined, target: unknown): FiberLike | null {
-  if (!hook || typeof hook !== 'object' || !hook.renderers) return null;
+export function collectFiberRoots(hook: DevtoolsHook | null | undefined): FiberLike[] {
+  if (!hook || typeof hook !== 'object' || !hook.renderers) return [];
 
+  const roots = new Set<FiberLike>();
   try {
     const { renderers } = hook;
-    if (typeof renderers.keys !== 'function' || typeof hook.getFiberRoots !== 'function') return null;
+    if (typeof renderers.keys !== 'function' || typeof hook.getFiberRoots !== 'function') return [];
 
-    const rendererIds: number[] = [];
-    for (const id of renderers.keys()) rendererIds.push(id);
-    if (rendererIds.length === 0) return null;
-
-    for (const id of rendererIds) {
-      const roots = hook.getFiberRoots(id);
-      if (!roots) continue;
-      for (const root of roots) {
-        const found = findFiberByStateNode(root.current, target);
-        if (found) return found;
+    for (const id of renderers.keys()) {
+      const fiberRoots = hook.getFiberRoots(id);
+      if (!fiberRoots) continue;
+      for (const root of fiberRoots) {
+        if (root && typeof root.current === 'object' && root.current !== null) {
+          roots.add(root.current);
+        }
       }
     }
   } catch {
     // 비공개 API가 바뀌어 예외가 나면 즉시 포기한다(R-2).
-    return null;
+    return [];
+  }
+  return Array.from(roots);
+}
+
+/**
+ * 등록된 renderer의 root들을 훑어 대상 요소의 fiber를 찾는다.
+ * renderer가 없거나 roots를 얻지 못하면(미설치·주입 시점 차이) null이다(E-2).
+ */
+export function fiberFromDevtools(hook: DevtoolsHook | null | undefined, target: unknown): FiberLike | null {
+  for (const root of collectFiberRoots(hook)) {
+    const found = findFiberByStateNode(root, target);
+    if (found) return found;
   }
   return null;
 }

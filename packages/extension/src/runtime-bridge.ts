@@ -6,7 +6,13 @@ import {
   type InstanceCount,
   type RuntimeSourceRef,
 } from '@domirror/shared';
+import {
+  isComponentTreeSnapshot,
+  type ComponentTreeSnapshot,
+  type TreeMarkReason,
+} from './component-tree.js';
 import { isLayerSnapshot, MAX_LAYERS, type LayerSnapshot } from './layer-model.js';
+import { elementBlockedReason } from './picker.js';
 import { PROPS_SUMMARY_MAX } from './props-summary.js';
 import { isComponentRuntimeInfo, isInstanceCount, isRuntimeSourceRef } from './runtime-format.js';
 
@@ -204,6 +210,281 @@ export async function requestLayerSnapshot(
       type: 'inspect-layers',
       id,
       maxLayers,
+    };
+    window.postMessage(request, '*');
+  });
+}
+
+export const BRIDGE_TREE_TIMEOUT_MS = 500;
+
+export interface TreeSnapshotRequestMessage {
+  channel: typeof BRIDGE_CHANNEL;
+  type: 'tree';
+  id: string;
+  selectedMarker?: string;
+}
+
+export interface TreeSnapshotResultMessage extends ComponentTreeSnapshot {
+  channel: typeof BRIDGE_CHANNEL;
+  type: 'tree:result';
+  id: string;
+}
+
+export interface TreeMarkRequestMessage {
+  channel: typeof BRIDGE_CHANNEL;
+  type: 'tree:mark';
+  id: string;
+  nodeId: string;
+  marker: string;
+}
+
+export interface TreeMarkResultMessage {
+  channel: typeof BRIDGE_CHANNEL;
+  type: 'tree:mark:result';
+  id: string;
+  found: boolean;
+  reason?: TreeMarkReason;
+}
+
+export interface TreeClearMessage {
+  channel: typeof BRIDGE_CHANNEL;
+  type: 'tree:clear';
+}
+
+export type TreeMarkResolveReason = TreeMarkReason | 'timeout' | 'cancelled';
+
+export type TreeMarkResolveResult =
+  | { element: Element; reason?: undefined }
+  | { element: null; reason?: TreeMarkResolveReason };
+
+const TREE_MARK_REASONS = new Set<string>(['stale-snapshot', 'no-dom', 'disconnected', 'blocked']);
+const ABANDONED_MARK_TTL_MS = 2_000;
+const ABANDONED_MARK_LIMIT = 64;
+
+/** 컴포넌트 트리 스냅샷·노드 마킹 전용 in-flight. 기존 `inflight`·`layersInflight`와 완전 분리한다. */
+let treeInflight: { id: string; cancel: () => void } | null = null;
+let treeMarkInflight: { id: string; cancel: () => void } | null = null;
+/** 취소·타임아웃된 `tree:mark` 요청 ID별 회수 타이머. 늦게 도착한 마커를 DOM에서 즉시 회수한다(NFR-3·E-7). */
+const abandonedMarkTimers = new Map<string, ReturnType<typeof setTimeout>>();
+let abandonedListenerAttached = false;
+
+function markerSelector(value: string): string {
+  return `[${BRIDGE_MARKER_ATTR}="${value.replace(/["\\]/g, '\\$&')}"]`;
+}
+
+function removeMarkerByValue(value: string): void {
+  const marked = document.querySelector(markerSelector(value));
+  if (marked && marked.getAttribute(BRIDGE_MARKER_ATTR) === value) {
+    marked.removeAttribute(BRIDGE_MARKER_ATTR);
+  }
+}
+
+function detachAbandonedListenerIfEmpty(): void {
+  if (abandonedListenerAttached && abandonedMarkTimers.size === 0) {
+    window.removeEventListener('message', onAbandonedTreeMark);
+    abandonedListenerAttached = false;
+  }
+}
+
+function clearAbandonedMark(id: string): void {
+  const timer = abandonedMarkTimers.get(id);
+  if (timer !== undefined) clearTimeout(timer);
+  abandonedMarkTimers.delete(id);
+  detachAbandonedListenerIfEmpty();
+}
+
+function onAbandonedTreeMark(event: MessageEvent): void {
+  if (event.source !== window) return;
+  if (typeof event.data !== 'object' || event.data === null) return;
+  const data = event.data as { channel?: unknown; type?: unknown; id?: unknown };
+  if (data.channel !== BRIDGE_CHANNEL || data.type !== 'tree:mark:result' || typeof data.id !== 'string') return;
+  if (!abandonedMarkTimers.has(data.id)) return;
+  removeMarkerByValue(data.id);
+  clearAbandonedMark(data.id);
+}
+
+function trackAbandonedMark(id: string): void {
+  if (abandonedMarkTimers.has(id)) return;
+  if (abandonedMarkTimers.size >= ABANDONED_MARK_LIMIT) {
+    const oldest = abandonedMarkTimers.keys().next().value;
+    if (oldest !== undefined) clearAbandonedMark(oldest);
+  }
+  if (!abandonedListenerAttached) {
+    window.addEventListener('message', onAbandonedTreeMark);
+    abandonedListenerAttached = true;
+  }
+  const timer = setTimeout(() => {
+    removeMarkerByValue(id);
+    clearAbandonedMark(id);
+  }, ABANDONED_MARK_TTL_MS);
+  abandonedMarkTimers.set(id, timer);
+}
+
+/** 컴포넌트 트리 스냅샷 브리지 응답 화이트리스트 검증. */
+export function isTreeSnapshotResult(message: unknown, id: string): message is TreeSnapshotResultMessage {
+  if (typeof message !== 'object' || message === null) return false;
+  const data = message as { channel?: unknown; type?: unknown; id?: unknown };
+  if (data.channel !== BRIDGE_CHANNEL || data.type !== 'tree:result' || data.id !== id) return false;
+  return isComponentTreeSnapshot(data);
+}
+
+/** 트리 노드 대표 DOM 마킹 브리지 응답 화이트리스트 검증. */
+export function isTreeMarkResult(message: unknown, id: string): message is TreeMarkResultMessage {
+  if (typeof message !== 'object' || message === null) return false;
+  const data = message as { channel?: unknown; type?: unknown; id?: unknown; found?: unknown; reason?: unknown };
+  if (data.channel !== BRIDGE_CHANNEL || data.type !== 'tree:mark:result' || data.id !== id) return false;
+  if (typeof data.found !== 'boolean') return false;
+  return data.reason === undefined || (typeof data.reason === 'string' && TREE_MARK_REASONS.has(data.reason));
+}
+
+/** 진행 중인 컴포넌트 트리 스냅샷·노드 마킹 요청을 모두 즉시 취소한다. */
+export function cancelTreeRequests(): void {
+  const prevTree = treeInflight;
+  treeInflight = null;
+  prevTree?.cancel();
+
+  const prevMark = treeMarkInflight;
+  treeMarkInflight = null;
+  prevMark?.cancel();
+}
+
+/** MAIN world 브리지의 컴포넌트 트리 Fiber 캐시를 비운다(deactivate 정리용). */
+export function clearComponentTreeCache(): void {
+  const message: TreeClearMessage = { channel: BRIDGE_CHANNEL, type: 'tree:clear' };
+  window.postMessage(message, '*');
+}
+
+/**
+ * MAIN world 브리지에 React 컴포넌트 트리 스냅샷을 요청한다(FR-2).
+ * `selectedEl`이 주어지면 일회용 마커로 해당 요소의 최근접 컴포넌트 노드 ID도 함께 조회한다.
+ */
+export async function requestComponentTree(
+  selectedEl?: Element | null,
+  timeoutMs: number = BRIDGE_TREE_TIMEOUT_MS,
+): Promise<ComponentTreeSnapshot | null> {
+  const previous = treeInflight;
+  treeInflight = null;
+  previous?.cancel();
+
+  const id = nextRequestId();
+  const target = selectedEl?.isConnected ? selectedEl : null;
+  let resolveResult: (result: ComponentTreeSnapshot | null) => void = () => {};
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let settled = false;
+
+  const onMessage = (event: MessageEvent): void => {
+    if (event.source !== window) return;
+    if (!isTreeSnapshotResult(event.data, id)) return;
+    const { supported, rootIds, nodes, selectedNodeId, truncated } = event.data;
+    settle({ supported, rootIds, nodes, selectedNodeId, truncated });
+  };
+
+  const cleanup = (): void => {
+    if (timer !== undefined) clearTimeout(timer);
+    window.removeEventListener('message', onMessage);
+    if (target && target.getAttribute(BRIDGE_MARKER_ATTR) === id) {
+      target.removeAttribute(BRIDGE_MARKER_ATTR);
+    }
+    if (treeInflight?.id === id) treeInflight = null;
+  };
+
+  function settle(result: ComponentTreeSnapshot | null): void {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    resolveResult(result);
+  }
+
+  return new Promise<ComponentTreeSnapshot | null>((resolve) => {
+    resolveResult = resolve;
+    treeInflight = { id, cancel: () => settle(null) };
+
+    if (target) target.setAttribute(BRIDGE_MARKER_ATTR, id);
+    window.addEventListener('message', onMessage);
+    timer = setTimeout(() => settle(null), timeoutMs);
+
+    const request: TreeSnapshotRequestMessage = target
+      ? { channel: BRIDGE_CHANNEL, type: 'tree', id, selectedMarker: id }
+      : { channel: BRIDGE_CHANNEL, type: 'tree', id };
+    window.postMessage(request, '*');
+  });
+}
+
+/**
+ * 트리 노드 ID에 대응하는 대표 DOM 요소를 MAIN world 일회용 마커로 해석한다(FR-6·FR-7).
+ * 마커는 `try/finally` 및 `cleanup()`에서 즉시 제거하며, 획득한 요소에 차단 규칙을 재검증한다(NFR-3·E-5).
+ */
+export async function resolveTreeNodeElement(
+  nodeId: string,
+  timeoutMs: number = BRIDGE_TREE_TIMEOUT_MS,
+): Promise<TreeMarkResolveResult> {
+  const previous = treeMarkInflight;
+  treeMarkInflight = null;
+  previous?.cancel();
+
+  const id = nextRequestId();
+  let resolveResult: (result: TreeMarkResolveResult) => void = () => {};
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let settled = false;
+
+  const onMessage = (event: MessageEvent): void => {
+    if (event.source !== window) return;
+    if (!isTreeMarkResult(event.data, id)) return;
+    if (!event.data.found) {
+      settle({ element: null, reason: event.data.reason });
+      return;
+    }
+
+    let element: Element | null = null;
+    try {
+      element = document.querySelector(markerSelector(id));
+    } finally {
+      if (element && element.getAttribute(BRIDGE_MARKER_ATTR) === id) {
+        element.removeAttribute(BRIDGE_MARKER_ATTR);
+      } else {
+        removeMarkerByValue(id);
+      }
+    }
+
+    if (!element || !element.isConnected) {
+      settle({ element: null, reason: 'disconnected' });
+      return;
+    }
+    if (elementBlockedReason(element, document) !== null) {
+      settle({ element: null, reason: 'blocked' });
+      return;
+    }
+    settle({ element });
+  };
+
+  const cleanup = (): void => {
+    if (timer !== undefined) clearTimeout(timer);
+    window.removeEventListener('message', onMessage);
+    removeMarkerByValue(id);
+    if (treeMarkInflight?.id === id) treeMarkInflight = null;
+  };
+
+  function settle(result: TreeMarkResolveResult, abandoned = false): void {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    if (abandoned) trackAbandonedMark(id);
+    resolveResult(result);
+  }
+
+  return new Promise<TreeMarkResolveResult>((resolve) => {
+    resolveResult = resolve;
+    treeMarkInflight = { id, cancel: () => settle({ element: null, reason: 'cancelled' }, true) };
+
+    window.addEventListener('message', onMessage);
+    timer = setTimeout(() => settle({ element: null, reason: 'timeout' }, true), timeoutMs);
+
+    const request: TreeMarkRequestMessage = {
+      channel: BRIDGE_CHANNEL,
+      type: 'tree:mark',
+      id,
+      nodeId,
+      marker: id,
     };
     window.postMessage(request, '*');
   });

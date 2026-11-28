@@ -20,6 +20,8 @@ export interface PickerOptions {
 export interface Picker {
   start(): void;
   stop(): void;
+  /** 외부(컴포넌트 트리 호버 등)에서 특정 요소를 프리뷰 하이라이트하거나 해제한다(FR-6). */
+  highlight(el: Element | null, label?: string): void;
 }
 
 export const PICKER_CSS = `
@@ -83,19 +85,27 @@ export function createPicker(onPick: (el: Element) => void, options: PickerOptio
   let outline: HTMLDivElement | null = null;
   let label: HTMLDivElement | null = null;
   let hovered: Element | null = null;
+  let externalTarget: Element | null = null;
+  let externalLabel: string | undefined;
   let blurTimer: ReturnType<typeof setTimeout> | undefined;
 
   /** 윤곽선 위(공간이 없으면 아래)에 컴포넌트 이름 라벨을 붙인다. 정보가 없으면 숨긴다(E-9). */
-  const drawLabel = (el: Element, rect: DOMRect): void => {
+  const drawLabel = (el: Element, rect: DOMRect, overrideLabel?: string): void => {
     if (!label) return;
-    const component = locateComponent(el);
-    if (!component) {
-      label.hidden = true;
-      return;
+    if (overrideLabel !== undefined && overrideLabel !== '') {
+      label.textContent = overrideLabel;
+      label.classList.remove('ds');
+      label.hidden = false;
+    } else {
+      const component = locateComponent(el);
+      if (!component) {
+        label.hidden = true;
+        return;
+      }
+      label.textContent = component.designSystem ? `${component.name} · DS` : component.name;
+      label.classList.toggle('ds', component.designSystem);
+      label.hidden = false;
     }
-    label.textContent = component.designSystem ? `${component.name} · DS` : component.name;
-    label.classList.toggle('ds', component.designSystem);
-    label.hidden = false;
     const h = label.offsetHeight || 17;
     label.style.left = `${Math.max(0, rect.left)}px`;
     label.style.top = rect.top >= h + 4 ? `${rect.top - h - 2}px` : `${rect.top + rect.height + 2}px`;
@@ -103,20 +113,21 @@ export function createPicker(onPick: (el: Element) => void, options: PickerOptio
 
   const draw = (): void => {
     if (!outline) return;
-    if (!hovered || !hovered.isConnected) {
+    const target = externalTarget ?? hovered;
+    if (!target || !target.isConnected) {
       outline.hidden = true;
       if (label) label.hidden = true;
       return;
     }
-    const rect = hovered.getBoundingClientRect();
+    const rect = target.getBoundingClientRect();
     outline.style.left = `${rect.left}px`;
     outline.style.top = `${rect.top}px`;
     outline.style.width = `${rect.width}px`;
     outline.style.height = `${rect.height}px`;
     // 프레임 요소는 선택할 수 없으므로 다른 윤곽선으로 구분한다.
-    outline.classList.toggle('blocked', frameBlockedReason(hovered.tagName) !== null);
+    outline.classList.toggle('blocked', frameBlockedReason(target.tagName) !== null);
     outline.hidden = false;
-    drawLabel(hovered, rect);
+    drawLabel(target, rect, target === externalTarget ? externalLabel : undefined);
   };
 
   const onPointerMove = (event: PointerEvent): void => {
@@ -208,6 +219,18 @@ export function createPicker(onPick: (el: Element) => void, options: PickerOptio
       label?.remove();
       label = null;
       hovered = null;
+      externalTarget = null;
+      externalLabel = undefined;
+    },
+    highlight(el: Element | null, labelText?: string) {
+      if (!el || !el.isConnected || elementBlockedReason(el, document) !== null) {
+        externalTarget = null;
+        externalLabel = undefined;
+      } else {
+        externalTarget = el;
+        externalLabel = labelText;
+      }
+      draw();
     },
   };
 }

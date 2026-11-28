@@ -1,10 +1,10 @@
 ---
 id: INT-014
 title: 3D 컴포넌트 레이어 분해도(Exploded 3D Layers) 시각화 및 편집 연동
-status: planned
+status: done
 priority: P2
 created: 2026-11-28
-updated: 2026-11-28
+updated: 2026-11-29
 updated_at: 2026-11-28T16:19:25+09:00
 ---
 
@@ -44,4 +44,10 @@ updated_at: 2026-11-28T16:19:25+09:00
 - [x] 3D 레이어 생성 기준을 React Fiber 컴포넌트 단위로만 한정할지, 비-React/일반 DOM 요소 폴백 레이어도 지원할지? → 답변: React Fiber 컴포넌트 기본 + 비-React/일반 DOM 폴백 레이어 지원 (2026-11-28)
 
 ## 작업 (Tasks)
-- [ ] T-01 [P2] (착수 시 분해 예정)
+- [x] T-01 [P2] plan.md Step 1~6 구현·검증 — ① 레이어 모델·수집·브리지(`layer-model`·`layer-collect`·`inspect-layers`) ② 3D 분해도 모달·패널 토글·Pick-to-Inspect 편집 연동 ③ 통합·브라우저·정합성 검증 (Tier 3, plan §3 매핑) (2026-11-28)
+
+## 결과 (Result)
+- `<domirror-panel>` Shadow DOM 안에 순수 CSS 3D 분해도 모달을 추가했다. React Fiber 레이어(DevTools hook 우선, `__reactFiber$` 폴백)와 비-React DOM 폴백 레이어를 지원하고, 회전·줌·깊이·Reset/Refresh·Pick-to-Inspect로 기존 CSS 편집·코멘트·복사·MCP 흐름에 연결한다. 외부 런타임 의존성 0개, `@domirror/shared` 무변경, 페이지 DOM 무침습.
+- `typecheck`·`lint`·`build`·`test`(38 files/510 passed) exit 0, ego-browser Fiber 10개·DOM 폴백 13개 레이어 확인·콘솔 에러 0건, 정합성 `필수(하드)` 2-pass `PASS_WITH_NOTES`(커밋 `fd6eb05`). 완료일 2026-11-28.
+- 전이 경로: planned → active → done(2026-11-29) — 사후 기록: 구현·커밋 `fd6eb05` 완료 후 문서만 전이했으며, 명세의 `active → done` 규약에 따라 Spec/Plan Gate(`Intent updated_at` 일치) 확인 후 active를 경유했다.
+- 상세: [result.md](result.md)

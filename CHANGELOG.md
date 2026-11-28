@@ -2,6 +2,20 @@
 
 이 파일은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따르며, `z_skill_git_commit`이 `main`/`master` 커밋 시 버전과 함께 자동 갱신합니다.
 
+## [0.1.71] - 2026-11-29
+
+### Added
+
+- `<domirror-panel>` Shadow DOM 내부에 `속성` / `트리` 탭 전환 UI 및 인터랙티브 React 컴포넌트 트리(`tree-ui.ts`) 추가 (펼침/접기, 반복 컴포넌트 `×N` 배지, 검색, 새로고침, 서브트리 집중/브레드크럼/전체 트리 복귀)
+- React Fiber 계층 트리 직렬화 및 대표 DOM 해석 순수 모듈(`component-tree.ts`)과 MAIN↔ISOLATED 브리지 프로토콜(`tree`, `tree:mark`, `tree:clear`) 확장
+- 화면 요소 ↔ 컴포넌트 트리 양방향 선택·하이라이트 연동 (`picker.ts` `highlight()` 프리뷰, 트리 부모 래퍼 클릭 시 `EditSession.select()` CSS 편집·코멘트·AI 프롬프트·MCP 전송 직결)
+- `INT-015` 완료 전이 및 결과 기록(`docs/intent/done/INT-015-interactive-component-tree-subtree/result.md`), 단위 테스트 49건 추가/보강
+
+### Changed
+
+- 비-React 페이지에서는 `트리` 탭을 자동 비활성화하고 기존 `속성` 탭만 동작하도록 분리
+- 비동기 `tree:mark` 취소·타임아웃 시 지연 도착 마커 회수 및 Shadow DOM 요소 차단(`getRootNode() !== doc`)으로 대상 페이지 무침습성 강화
+
 ## [0.1.69] - 2026-11-28
 
 ### Added

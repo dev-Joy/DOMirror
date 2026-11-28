@@ -52,13 +52,18 @@ import { isValidPort } from './relay.js';
 import { LINE_UNVERIFIED, runtimeChangeSource, runtimeSourceLocation, runtimeSourceRefOf } from './runtime-format.js';
 import {
   cancelLayerSnapshotRequest,
+  cancelTreeRequests,
+  clearComponentTreeCache,
+  requestComponentTree,
   requestLayerSnapshot,
   requestRuntimeInfo,
+  resolveTreeNodeElement,
   type RuntimeBridgeResult,
   type RuntimeExtras,
 } from './runtime-bridge.js';
 import { countSameSource, locate, locateComponent, selectorHint } from './source-locator.js';
 import { loadComments, loadEntries, loadPort, saveComments, saveEntries, savePort } from './storage.js';
+import { createTreeView, TREE_CSS, type TreeView } from './tree-ui.js';
 import { summarize, type ReadComputed, type VerifyItem } from './verify.js';
 
 // 진입점: 아이콘 클릭으로 주입되면 즉시 활성화되고, 이후 'domirror:toggle' 메시지로 켜고 끈다.
@@ -106,6 +111,34 @@ const PANEL_CSS = `
   background: #0969da;
   color: #ffffff;
 }
+.panel-tabs {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 8px;
+  border-bottom: 1px solid #d0d4da;
+  padding-bottom: 6px;
+}
+.panel-tab {
+  flex: 1 1 0;
+  padding: 4px 8px;
+  border: 1px solid #d0d4da;
+  border-radius: 5px;
+  background: #f6f8fa;
+  color: #1f2328;
+  font: 12px/1.4 system-ui, -apple-system, sans-serif;
+  cursor: pointer;
+}
+.panel-tab[aria-selected='true'] {
+  border-color: #0969da;
+  background: #ddf4ff;
+  color: #0969da;
+  font-weight: 600;
+}
+.panel-tab:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.panel-tab-body[hidden] { display: none; }
 .slot:empty { display: none; }
 .send { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; row-gap: 6px; }
 .send label { display: flex; gap: 4px; align-items: center; }
@@ -133,6 +166,8 @@ interface Panel {
   verifySlot: HTMLElement;
   /** 간격 보기 토글·수치 자리(배치 G). */
   measureSlot: HTMLElement;
+  /** 컴포넌트 트리 탭 자리(INT-015 FR-1). */
+  treeSlot: HTMLElement;
   setStatus(kind: StatusKind, text: string): void;
   /** 반영 확인 버튼의 활성 상태를 현재 조건으로 맞춘다(FR-2). */
   refreshVerify(): void;
@@ -142,6 +177,10 @@ interface Panel {
   sendComments(ids: readonly string[]): Promise<void>;
   /** 3D 레이어 토글 버튼 활성 상태를 동기화한다(INT-014 FR-1). */
   setExplodedActive(active: boolean): void;
+  /** 비-React 페이지에서는 트리 탭을 비활성화하고 사유 툴팁을 표시한다(INT-015 FR-1). */
+  setTreeTabEnabled(enabled: boolean, reason?: string): void;
+  /** 활성 탭(`props` | `tree`)을 전환한다(INT-015 FR-1). */
+  setActiveTab(tab: 'props' | 'tree'): void;
   dispose(): void;
 }
 
@@ -210,7 +249,9 @@ function createPanel(handlers: SendHandlers): Panel {
   const host = document.createElement(HOST_TAG);
   const shadow = host.attachShadow({ mode: 'open' });
   const sheet = new CSSStyleSheet();
-  sheet.replaceSync(PANEL_CSS + LOCATION_CSS + EDITOR_CSS + PICKER_CSS + MEASURE_CSS + COMMENTS_CSS + EXPLODED_VIEW_CSS);
+  sheet.replaceSync(
+    PANEL_CSS + LOCATION_CSS + EDITOR_CSS + PICKER_CSS + MEASURE_CSS + COMMENTS_CSS + EXPLODED_VIEW_CSS + TREE_CSS,
+  );
   shadow.adoptedStyleSheets = [sheet];
 
   const panel = document.createElement('div');
@@ -230,6 +271,27 @@ function createPanel(handlers: SendHandlers): Panel {
   explodedButton.setAttribute('aria-pressed', 'false');
   panelHead.append(title, explodedButton);
 
+  const tabBar = document.createElement('div');
+  tabBar.className = 'panel-tabs';
+  tabBar.setAttribute('role', 'tablist');
+
+  const propsTabBtn = document.createElement('button');
+  propsTabBtn.type = 'button';
+  propsTabBtn.className = 'panel-tab';
+  propsTabBtn.textContent = '속성';
+  propsTabBtn.setAttribute('role', 'tab');
+  propsTabBtn.setAttribute('aria-selected', 'true');
+
+  const treeTabBtn = document.createElement('button');
+  treeTabBtn.type = 'button';
+  treeTabBtn.className = 'panel-tab';
+  treeTabBtn.textContent = '트리';
+  treeTabBtn.setAttribute('role', 'tab');
+  treeTabBtn.setAttribute('aria-selected', 'false');
+  treeTabBtn.disabled = true;
+  treeTabBtn.title = 'React 컴포넌트 트리를 확인하는 중…';
+  tabBar.append(propsTabBtn, treeTabBtn);
+
   // 이후 배치가 채울 빈 자리: 위치 표시(E), 편집 필드(F), 코멘트(FR-1·FR-7), 변경 목록(F), 반영 확인(FR-5), 간격 보기(G).
   const slots = ['location', 'editor', 'comments', 'changes', 'verify', 'measure'].map((name) => {
     const section = document.createElement('section');
@@ -237,6 +299,11 @@ function createPanel(handlers: SendHandlers): Panel {
     section.dataset.slot = name;
     return section;
   });
+
+  const treeSlot = document.createElement('section');
+  treeSlot.className = 'panel-tab-body slot';
+  treeSlot.dataset.slot = 'tree';
+  treeSlot.hidden = true;
 
   const sendRow = document.createElement('div');
   sendRow.className = 'send';
@@ -276,7 +343,11 @@ function createPanel(handlers: SendHandlers): Panel {
   const [locationSlot, editorSlot, commentsSlot, changesSlot, verifySlot, measureSlot] = slots;
   renderLocation(locationSlot, { kind: 'idle' });
 
-  panel.append(panelHead, ...slots, sendRow, status);
+  const propsBody = document.createElement('div');
+  propsBody.className = 'panel-tab-body';
+  propsBody.append(...slots, sendRow);
+
+  panel.append(panelHead, tabBar, propsBody, treeSlot, status);
   shadow.append(panel);
 
   let disposed = false;
@@ -443,12 +514,35 @@ function createPanel(handlers: SendHandlers): Panel {
     explodedButton.setAttribute('aria-pressed', active ? 'true' : 'false');
   };
 
+  const setActiveTab = (tab: 'props' | 'tree'): void => {
+    if (disposed) return;
+    const isTree = tab === 'tree' && !treeTabBtn.disabled;
+    propsTabBtn.setAttribute('aria-selected', isTree ? 'false' : 'true');
+    treeTabBtn.setAttribute('aria-selected', isTree ? 'true' : 'false');
+    propsBody.hidden = isTree;
+    treeSlot.hidden = !isTree;
+  };
+
+  const setTreeTabEnabled = (enabled: boolean, reason?: string): void => {
+    if (disposed) return;
+    treeTabBtn.disabled = !enabled;
+    treeTabBtn.title = enabled ? '' : (reason ?? 'React 페이지에서만 사용할 수 있습니다');
+    if (!enabled) setActiveTab('props');
+  };
+
+  const onPropsTabClick = (): void => setActiveTab('props');
+  const onTreeTabClick = (): void => {
+    if (!treeTabBtn.disabled) setActiveTab('tree');
+  };
+
   portInput.addEventListener('change', onPortChange);
   sendButton.addEventListener('click', onSendClick);
   verifyButton.addEventListener('click', onVerifyClick);
   copySelectionButton.addEventListener('click', onCopySelectionClick);
   copyChangesButton.addEventListener('click', onCopyChangesClick);
   explodedButton.addEventListener('click', onExplodedClick);
+  propsTabBtn.addEventListener('click', onPropsTabClick);
+  treeTabBtn.addEventListener('click', onTreeTabClick);
 
   return {
     host,
@@ -459,11 +553,14 @@ function createPanel(handlers: SendHandlers): Panel {
     changesSlot,
     verifySlot,
     measureSlot,
+    treeSlot,
     setStatus,
     refreshVerify: syncVerify,
     refreshCopy: syncCopy,
     sendComments,
     setExplodedActive,
+    setTreeTabEnabled,
+    setActiveTab,
     dispose() {
       disposed = true;
       portInput.removeEventListener('change', onPortChange);
@@ -472,6 +569,8 @@ function createPanel(handlers: SendHandlers): Panel {
       copySelectionButton.removeEventListener('click', onCopySelectionClick);
       copyChangesButton.removeEventListener('click', onCopyChangesClick);
       explodedButton.removeEventListener('click', onExplodedClick);
+      propsTabBtn.removeEventListener('click', onPropsTabClick);
+      treeTabBtn.removeEventListener('click', onTreeTabClick);
       host.remove();
     },
   };
@@ -522,10 +621,12 @@ class EditSession {
   #log: LocalChange[] = [];
   /** 마지막 반영 확인 결과. 다음 반영 확인·전송·끄기 때까지 유지한다(FR-5). */
   #verify: VerifyItem[] = [];
+  readonly #onRuntimeSynced?: (el: Element) => void;
   #disposed = false;
 
-  constructor(panel: Panel) {
+  constructor(panel: Panel, options: { onRuntimeSynced?: (el: Element) => void } = {}) {
     this.#panel = panel;
+    this.#onRuntimeSynced = options.onRuntimeSynced;
     this.#highlight = createSelectionHighlight(panel.shadow);
     const origin = this.#origin;
     this.#sync = new ChangeSync(
@@ -617,6 +718,8 @@ class EditSession {
     this.#runtimeEl = runtime ? el : null;
     this.#renderSelection();
     this.#renderCommentForm();
+    // `requestRuntimeInfo`가 `BRIDGE_MARKER_ATTR`을 제거한 직후 트리 동기화를 순차 실행한다(INT-015).
+    this.#onRuntimeSynced?.(el);
   }
 
   /** 제출 시점에 런타임 정보가 아직 없으면 한 번 더 묻는다(300ms 타임아웃, FR-1). */
@@ -1022,6 +1125,31 @@ let picker: Picker | null = null;
 let session: EditSession | null = null;
 let measure: MeasureOverlay | null = null;
 let explodedView: ExplodedView | null = null;
+let treeView: TreeView | null = null;
+let treeHoverTimer: ReturnType<typeof setTimeout> | undefined;
+let hoveredTreeNodeId: string | null = null;
+let treeClickSourceNodeId: string | null = null;
+let treeClickSourceEl: Element | null = null;
+let treeRefreshSeq = 0;
+
+const TREE_HOVER_DEBOUNCE_MS = 30;
+
+async function refreshComponentTree(selectedEl?: Element | null): Promise<void> {
+  const currentPanel = panel;
+  if (!currentPanel) return;
+  treeRefreshSeq += 1;
+  const seq = treeRefreshSeq;
+  treeView?.setLoading(true);
+  const snapshot = await requestComponentTree(selectedEl);
+  if (!panel || panel !== currentPanel || seq !== treeRefreshSeq) return;
+  treeView?.setLoading(false);
+  if (!snapshot || !snapshot.supported) {
+    currentPanel.setTreeTabEnabled(false, 'React 컴포넌트 트리를 감지하지 못해 비활성화되었습니다');
+    return;
+  }
+  currentPanel.setTreeTabEnabled(true);
+  treeView?.setSnapshot(snapshot);
+}
 
 function activate(): void {
   if (panel) return;
@@ -1047,7 +1175,20 @@ function activate(): void {
       finishSend: (ids, result) => current.finishCommentSend(ids, result),
     },
   });
-  const current = new EditSession(currentPanel);
+  const current = new EditSession(currentPanel, {
+    onRuntimeSynced: (el) => {
+      if (treeClickSourceEl === el && treeClickSourceNodeId !== null) {
+        const clickedId = treeClickSourceNodeId;
+        treeClickSourceEl = null;
+        treeClickSourceNodeId = null;
+        treeView?.selectNode(clickedId);
+        return;
+      }
+      treeClickSourceEl = null;
+      treeClickSourceNodeId = null;
+      void refreshComponentTree(el);
+    },
+  });
   panel = currentPanel;
   session = current;
   // 세션이 만들어진 뒤에만 핸들러(current)를 부를 수 있다(생성자에서 부르면 TDZ).
@@ -1061,6 +1202,57 @@ function activate(): void {
     isOwn,
     onBlocked: (reason) => current.blocked(reason),
     onAltPick: (el) => currentMeasure.handleAltPick(el),
+  });
+  treeView = createTreeView(currentPanel.treeSlot, {
+    onHover: (node) => {
+      clearTimeout(treeHoverTimer);
+      treeHoverTimer = undefined;
+      if (!node || !node.hasDom) {
+        hoveredTreeNodeId = null;
+        picker?.highlight(null);
+        return;
+      }
+      hoveredTreeNodeId = node.id;
+      treeHoverTimer = setTimeout(() => {
+        treeHoverTimer = undefined;
+        void resolveTreeNodeElement(node.id).then((res) => {
+          if (!panel || hoveredTreeNodeId !== node.id) return;
+          picker?.highlight(res.element, res.element ? node.name : undefined);
+        });
+      }, TREE_HOVER_DEBOUNCE_MS);
+    },
+    onSelect: (node) => {
+      if (treeHoverTimer !== undefined) {
+        clearTimeout(treeHoverTimer);
+        treeHoverTimer = undefined;
+      }
+      hoveredTreeNodeId = null;
+      picker?.highlight(null);
+      if (!node.hasDom) return;
+      void resolveTreeNodeElement(node.id).then((res) => {
+        if (!panel || !session) return;
+        if (res.element) {
+          picker?.highlight(null);
+          treeClickSourceEl = res.element;
+          treeClickSourceNodeId = node.id;
+          treeView?.selectNode(node.id);
+          session.select(res.element);
+          return;
+        }
+        if (res.reason === 'cancelled') return;
+        if (res.reason === 'stale-snapshot' || res.reason === 'disconnected') {
+          currentPanel.setStatus('info', '컴포넌트 트리가 변경되어 최신 상태로 새로고침합니다.');
+          void refreshComponentTree(session.selectedElement());
+        } else if (res.reason === 'blocked') {
+          currentPanel.setStatus('info', '최상위 문서(html/body) 또는 프레임 요소는 선택할 수 없습니다.');
+        } else {
+          currentPanel.setStatus('info', '이 컴포넌트에 연결된 DOM 요소를 찾을 수 없습니다.');
+        }
+      });
+    },
+    onRefresh: () => {
+      void refreshComponentTree(current.selectedElement());
+    },
   });
   explodedView = createExplodedView({
     overlayRoot: currentPanel.shadow,
@@ -1085,9 +1277,21 @@ function activate(): void {
     onBlockedOrMissing: (msg) => currentPanel.setStatus('info', msg),
   });
   picker.start();
+  void refreshComponentTree();
 }
 
 function deactivate(): void {
+  cancelTreeRequests();
+  clearComponentTreeCache();
+  clearTimeout(treeHoverTimer);
+  treeHoverTimer = undefined;
+  hoveredTreeNodeId = null;
+  treeClickSourceEl = null;
+  treeClickSourceNodeId = null;
+  treeRefreshSeq += 1;
+  picker?.highlight(null);
+  treeView?.dispose();
+  treeView = null;
   cancelLayerSnapshotRequest();
   explodedView?.dispose();
   explodedView = null;
