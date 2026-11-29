@@ -5,11 +5,15 @@
 ## 요약
 | 상태 | planned | active | hold | done | **합계** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| 건수 | 0 | 0 | 0 | 16 | **16** |
+| 건수 | 4 | 0 | 0 | 17 | **21** |
 
 ## Planned (미착수)
 | ID | 제목 | 우선순위 | 태스크 | 갱신 |
 | :--- | :--- | :--- | :--- | :--- |
+| [INT-018](planned/INT-018-design-token-aware-edit/intent.md) | 디자인 토큰(CSS 변수) 인식과 토큰 기반 CSS 편집·전달 | P2 | 0/1 | 2026-11-29 |
+| [INT-019](planned/INT-019-text-dom-edit/intent.md) | 화면 텍스트·DOM 구조 편집과 변경 내역·MCP 전달 | P2 | 0/1 | 2026-11-29 |
+| [INT-020](planned/INT-020-editable-property-expansion/intent.md) | CSS 편집 패널 속성 확장 — 테두리·모서리·그림자·투명도 | P2 | 0/1 | 2026-11-29 |
+| [INT-021](planned/INT-021-multi-select-batch-apply/intent.md) | 다중 요소 선택과 같은 종류 요소 일괄 CSS 적용 | P2 | 0/1 | 2026-11-29 |
 
 ## Active (작업 중)
 | ID | 제목 | 우선순위 | 태스크 | 갱신 |
@@ -38,3 +42,4 @@
 | [INT-014](done/INT-014-3d-exploded-layer-view/intent.md) | 3D 컴포넌트 레이어 분해도(Exploded 3D Layers) 시각화 및 편집 연동 | 2026-11-28 | `<domirror-panel>` Shadow DOM 순수 CSS 3D 레이어 모달(React Fiber·DOM 폴백 레이어, 회전·줌·깊이·Reset/Refresh), Pick-to-Inspect로 CSS 편집·코멘트·복사·MCP 연동, 외부 의존성 0·`@domirror/shared` 무변경·페이지 DOM 무침습. typecheck·lint·build·test(38 files/510 passed) exit 0, ego-browser Fiber 10개·DOM 폴백 13개 레이어·콘솔 에러 0건, 게이트 필수(하드) 2-pass PASS_WITH_NOTES(커밋 `fd6eb05`) ([result.md](done/INT-014-3d-exploded-layer-view/result.md)) |
 | [INT-015](done/INT-015-interactive-component-tree-subtree/intent.md) | 인터랙티브 컴포넌트 트리·서브트리 집중 및 양방향 선택 | 2026-11-29 | `<domirror-panel>` 내부 `속성`/`트리` 탭 통합(비-React 시 `트리` 탭 비활성화), 순수 TS·`textContent` 전용 React Fiber 트리 탐색·`×N` 배지·검색·서브트리 집중/브레드크럼, 호버 프리뷰·화면↔트리 양방향 선택 및 `EditSession.select` 편집·코멘트·프롬프트·MCP 연동(외부 의존성 0·`panel.ts`/`constants.ts`/`packages/server` 무변경). lint·typecheck·test(40 files/537 passed)·build exit 0, ego-browser AC-1~AC-7 전수 PASS·콘솔 에러 0건, 게이트 필수(하드) 2-pass PASS ([result.md](done/INT-015-interactive-component-tree-subtree/result.md)) |
 | [INT-016](done/INT-016-live-props-inspector/intent.md) | 실시간 중첩 Props 인스펙터 및 런타임 맥락 보강 | 2026-11-29 | 순수 TS·Shadow DOM 실시간 중첩 Props 인스펙터(`props-tree.ts`·`props-inspector.ts`, 깊이·항목·노드 안전 상한·민감 키 마스킹·수동 새로고침·선택적 실시간 토글), AI 프롬프트 자가 점검 유지 및 화이트리스트 `styleProps`(`variant`·`size`·`className`) MCP 선택 필드 연동(외부 의존성 0). `typecheck`·`lint`·`test`(42 files/565 tests)·`build` Exit 0, §A 2-pass `PASS_WITH_NOTES`(AC-6 브라우저 도구 3단계 미가용 비차단 NOTE) |
+| [INT-017](done/INT-017-runtime-source-relative-path/intent.md) | React 런타임 소스 위치 절대경로의 프로젝트 상대경로 정규화 | 2026-11-29 | `toProjectPath` 순수 함수(사용자 루트 우선·`/src/` 표지 휴리스틱·홈 `~` 마스킹·Windows 경로 처리), 런타임 경계·3D 레이어·변경/코멘트 로드 시 정규화, origin별 프로젝트 루트 설정 UI 및 `README.md` 정합화(8/8). `lint`·`typecheck`·`test`(44 files/593 tests)·`build` Exit 0, `ego-browser` AC-9~AC-11 PASS(콘솔 에러 0건), 게이트 필수(하드) 2-pass `PASS_WITH_NOTES` ([result.md](done/INT-017-runtime-source-relative-path/result.md)) |

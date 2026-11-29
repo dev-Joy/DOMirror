@@ -6,6 +6,7 @@ import {
   type RuntimeSourceRef,
   type SourceLocation,
 } from '@domirror/shared';
+import { toProjectPath } from './source-path.js';
 
 // 런타임 컴포넌트 정보의 표시 문자열·검증(FR-5·FR-7·FR-10·E-10). DOM·chrome에 의존하지 않는 순수 함수다.
 // 정확도(`precision`)는 라인 신뢰 여부만 뜻하므로, 신뢰할 수 없으면 `라인 미확인`을 덧붙인다.
@@ -111,4 +112,37 @@ export function isInstanceCount(value: unknown): value is InstanceCount {
 /** 예: `4개`, `20000+개`(상한 도달, FR-6) */
 export function formatInstanceCount(value: InstanceCount): string {
   return `${value.count}${value.capped ? '+' : ''}개`;
+}
+
+/** 런타임 소스 위치의 `file`을 프로젝트 상대경로로 정규화한다(INT-017 FR-3·FR-5). 변화 없으면 입력을 그대로 돌려준다. */
+export function normalizeRuntimeSourceRef(ref: RuntimeSourceRef, root?: string | null): RuntimeSourceRef {
+  const file = toProjectPath(ref.file, root);
+  return file === ref.file ? ref : { ...ref, file };
+}
+
+/** 런타임 컴포넌트 정보의 `definition`·`callSite` 경로를 정규화한다(INT-017 FR-3·FR-5). 변화 없으면 입력을 그대로 돌려준다. */
+export function normalizeRuntimeInfo(info: ComponentRuntimeInfo, root?: string | null): ComponentRuntimeInfo {
+  const definition = info.definition ? normalizeRuntimeSourceRef(info.definition, root) : undefined;
+  const callSite = info.callSite ? normalizeRuntimeSourceRef(info.callSite, root) : undefined;
+  if (definition === info.definition && callSite === info.callSite) return info;
+  return {
+    ...info,
+    ...(definition !== undefined ? { definition } : {}),
+    ...(callSite !== undefined ? { callSite } : {}),
+  };
+}
+
+/** 브리지 응답의 `info`·`hostSource` 경로를 정규화한다(INT-017 FR-3). 변화 없으면 입력을 그대로 돌려준다. */
+export function normalizeRuntimeResult<T extends { info: ComponentRuntimeInfo | null; hostSource?: RuntimeSourceRef }>(
+  runtime: T,
+  root?: string | null,
+): T {
+  const info = runtime.info ? normalizeRuntimeInfo(runtime.info, root) : null;
+  const hostSource = runtime.hostSource ? normalizeRuntimeSourceRef(runtime.hostSource, root) : undefined;
+  if (info === runtime.info && hostSource === runtime.hostSource) return runtime;
+  return {
+    ...runtime,
+    info,
+    ...(hostSource !== undefined ? { hostSource } : {}),
+  };
 }

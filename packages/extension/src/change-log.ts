@@ -1,4 +1,6 @@
 import { formatSourceLocation, type ComponentRuntimeInfo, type StyleChangeInput } from '@domirror/shared';
+import { isComponentRuntimeInfo, normalizeRuntimeInfo } from './runtime-format.js';
+import { toProjectPath } from './source-path.js';
 
 // 변경 내역 순수 로직(FR-7·FR-8·FR-9·E-1·E-4·E-6). 모든 함수는 새 배열을 돌려주고 입력을 바꾸지 않는다.
 // 원래 값 판정(요소 단위, D-2)은 applier가 하고, 여기서는 그 결과(active)로 항목을 남기거나 지운다.
@@ -129,11 +131,18 @@ export function diffLog(prev: readonly LocalChange[], next: readonly LocalChange
   return { dirty, removed };
 }
 
-/** 저장소에서 읽은 항목을 복원 상태로 표시한다(E-6). 형태가 맞지 않는 값은 버리고 styleProps는 제거한다(INT-016). */
-export function restoreStale(entries: readonly unknown[]): LocalChange[] {
+/** 저장소에서 읽은 항목을 복원 상태로 표시한다(E-6). 형태가 맞지 않는 값은 버리고 styleProps는 제거하며 경로를 정규화한다(INT-016·INT-017). */
+export function restoreStale(entries: readonly unknown[], root?: string | null): LocalChange[] {
   return entries.filter(isLocalChange).map((c) => {
-    const { styleProps: _styleProps, ...rest } = c;
-    return { ...rest, stale: true };
+    const { styleProps: _styleProps, component: rawComponent, ...rest } = c;
+    const source = rest.source ? { ...rest.source, file: toProjectPath(rest.source.file, root) } : null;
+    const component = isComponentRuntimeInfo(rawComponent) ? normalizeRuntimeInfo(rawComponent, root) : undefined;
+    return {
+      ...rest,
+      source,
+      ...(component !== undefined ? { component } : {}),
+      stale: true,
+    };
   });
 }
 

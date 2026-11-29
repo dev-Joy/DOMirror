@@ -1,5 +1,6 @@
 import { formatSourceLocation, type ScreenCommentInput, type SendResult } from '@domirror/shared';
-import { isComponentRuntimeInfo, LINE_UNVERIFIED } from './runtime-format.js';
+import { isComponentRuntimeInfo, LINE_UNVERIFIED, normalizeRuntimeInfo } from './runtime-format.js';
+import { toProjectPath } from './source-path.js';
 
 // 화면 코멘트 순수 로직(FR-2·FR-7·E-2·E-3·E-5·E-6·E-9). 모든 함수는 새 배열을 돌려주고 입력을 바꾸지 않는다.
 // 코멘트는 작성 즉시 개별 전송하고(D-S2), 실패해도 목록에 남겨 같은 id로 재전송한다(FR-4 멱등).
@@ -61,15 +62,20 @@ export function finishCommentSend(
 
 const SEND_STATES: readonly string[] = ['pending', 'sending', 'sent', 'failed'];
 
-/** 저장소에서 읽은 값을 복원한다. 형식이 맞지 않는 값은 버리고, 끝나지 않은 전송은 실패로 표시한다(E-5·E-6). */
-export function normalizeLoaded(entries: readonly unknown[]): LocalComment[] {
+/** 저장소에서 읽은 값을 복원한다. 형식이 맞지 않는 값은 버리고, 끝나지 않은 전송은 실패로 표시하며 경로를 정규화한다(E-5·E-6·INT-017). */
+export function normalizeLoaded(entries: readonly unknown[], root?: string | null): LocalComment[] {
   return entries.filter(isLocalComment).map(stripInvalidComponent).map((c) => {
     const { error: _error, ...rest } = c;
-    if (c.send === 'pending' || c.send === 'sending') return { ...rest, send: 'failed' as const };
+    const normalized = {
+      ...rest,
+      source: { ...rest.source, file: toProjectPath(rest.source.file, root) },
+      ...(rest.component ? { component: normalizeRuntimeInfo(rest.component, root) } : {}),
+    };
+    if (c.send === 'pending' || c.send === 'sending') return { ...normalized, send: 'failed' as const };
     if (c.send === 'failed') {
-      return c.error === undefined ? { ...rest, send: 'failed' as const } : { ...rest, send: 'failed' as const, error: c.error };
+      return c.error === undefined ? { ...normalized, send: 'failed' as const } : { ...normalized, send: 'failed' as const, error: c.error };
     }
-    return { ...rest, send: 'sent' as const };
+    return { ...normalized, send: 'sent' as const };
   });
 }
 

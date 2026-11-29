@@ -2,6 +2,20 @@
 
 이 파일은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따르며, `z_skill_git_commit`이 `main`/`master` 커밋 시 버전과 함께 자동 갱신합니다.
 
+## [0.1.74] - 2026-11-30
+
+### Added
+
+- React 런타임 소스 위치 절대경로를 프로젝트 상대경로로 정규화하는 순수 모듈(`packages/extension/src/source-path.ts`: `toProjectPath`, `normalizeRoot`) 신설
+- 패널 내 origin별 **프로젝트 루트** 설정 입력 행과 `chrome.storage.local`(`domirror:root:${origin}`) 저장/복원(`loadRoot`/`saveRoot`) 추가
+- 정규화·저장소 단위 테스트(`source-path.test.ts`, `storage.test.ts`) 및 런타임 프롬프트·로드 병합·3D 레이어 회귀 테스트 추가
+
+### Changed
+
+- 콘텐츠 스크립트 경계(`content.ts`·`runtime-format.ts`·`layer-model.ts`)에서 런타임 위치(`hostSource`·`definition`·`callSite`)와 3D 레이어 `file`을 프로젝트 상대경로로 정규화해 CSS 변경·코멘트·AI 프롬프트·패널·3D 레이어 전체에서 홈 경로·사용자명 노출 차단
+- 저장된 변경 내역(`change-log.ts` `restoreStale`)과 코멘트(`comment-log.ts` `normalizeLoaded`) 로드 시 경로 정규화 및 손상 `component` 방어 적용(`changeKey` 중복 방지)
+- `README.md`의 경로 노출·CRA 런타임 위치 안내를 프로젝트 루트 → 마지막 `/src/` → `~/` 마스킹 → 홈 외 절대경로 유지 4가지 규칙으로 정합화
+
 ## [0.1.73] - 2026-11-29
 
 ### Added

@@ -5,6 +5,9 @@ import {
   isComponentRuntimeInfo,
   isInstanceCount,
   isRuntimeSourceRef,
+  normalizeRuntimeInfo,
+  normalizeRuntimeResult,
+  normalizeRuntimeSourceRef,
   ownerChainText,
   precisionSuffix,
   runtimeChangeSource,
@@ -146,5 +149,68 @@ describe('precisionSuffix (INT-013 FR-9)', () => {
     expect(precisionSuffix(undefined)).toBe('');
     expect(precisionSuffix('line-unverified')).toBe(' (라인 미확인)');
     expect(precisionSuffix('exact')).toBe(' (React 런타임 위치)');
+  });
+});
+
+describe('런타임 경로 정규화 헬퍼 (INT-017 FR-3·FR-5)', () => {
+  it('normalizeRuntimeSourceRef — 절대경로를 상대화하고 변화 없으면 원본 참조를 유지한다', () => {
+    const abs = { file: '/Users/dev/project/src/Card.tsx', line: 12, column: 5, precision: 'exact' as const };
+    expect(normalizeRuntimeSourceRef(abs)).toEqual({ file: 'src/Card.tsx', line: 12, column: 5, precision: 'exact' });
+    expect(normalizeRuntimeSourceRef(abs, '/Users/dev/project')).toEqual({
+      file: 'src/Card.tsx',
+      line: 12,
+      column: 5,
+      precision: 'exact',
+    });
+
+    const rel = { file: 'src/Card.tsx', line: 12, column: 5, precision: 'exact' as const };
+    expect(normalizeRuntimeSourceRef(rel)).toBe(rel);
+  });
+
+  it('normalizeRuntimeInfo — definition과 callSite를 정규화하고 변화 없으면 원본 참조를 유지한다', () => {
+    const absInfo = {
+      name: 'Card',
+      definition: { file: '/Users/dev/project/src/components/Card.tsx', line: 12, column: 5, precision: 'exact' as const },
+      callSite: { file: '/Users/dev/project/pages/Home.tsx', line: 20, column: 7, precision: 'exact' as const },
+      owners: ['Card', 'Home'],
+      via: 'fiber' as const,
+    };
+    expect(normalizeRuntimeInfo(absInfo, '/Users/dev/project')).toEqual({
+      ...absInfo,
+      definition: { file: 'src/components/Card.tsx', line: 12, column: 5, precision: 'exact' },
+      callSite: { file: 'pages/Home.tsx', line: 20, column: 7, precision: 'exact' },
+    });
+
+    const relInfo = {
+      name: 'Card',
+      definition: { file: 'src/components/Card.tsx', line: 12, column: 5, precision: 'exact' as const },
+      via: 'fiber' as const,
+    };
+    expect(normalizeRuntimeInfo(relInfo)).toBe(relInfo);
+  });
+
+  it('normalizeRuntimeResult — info와 hostSource를 정규화하고 변화 없으면 원본 참조를 유지한다', () => {
+    const raw = {
+      info: {
+        name: 'Card',
+        definition: { file: '/Users/dev/project/src/Card.tsx', line: 12, column: 5, precision: 'exact' as const },
+        via: 'fiber' as const,
+      },
+      hostSource: { file: '/Users/dev/project/src/Card.tsx', line: 18, column: 3, precision: 'exact' as const },
+      props: '{ title: "hi" }',
+    };
+    const normalized = normalizeRuntimeResult(raw);
+    expect(normalized.info?.definition?.file).toBe('src/Card.tsx');
+    expect(normalized.hostSource?.file).toBe('src/Card.tsx');
+    expect(normalized.props).toBe('{ title: "hi" }');
+
+    const alreadyRel = {
+      info: { name: 'Card', definition: { file: 'src/Card.tsx', precision: 'exact' as const }, via: 'fiber' as const },
+      hostSource: { file: 'src/Card.tsx', precision: 'exact' as const },
+    };
+    expect(normalizeRuntimeResult(alreadyRel)).toBe(alreadyRel);
+
+    const nullInfo = { info: null };
+    expect(normalizeRuntimeResult(nullInfo)).toBe(nullInfo);
   });
 });

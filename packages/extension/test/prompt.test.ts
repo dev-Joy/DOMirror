@@ -8,6 +8,7 @@ import {
   type PromptInput,
   type PromptSelection,
 } from '../src/prompt.js';
+import { normalizeRuntimeResult, runtimeChangeSource } from '../src/runtime-format.js';
 
 const SOURCE = { file: 'src/App.tsx', line: 12, column: 5, inherited: false };
 const PAGE = 'http://127.0.0.1:5173/';
@@ -512,5 +513,46 @@ describe('changesPromptInput·copyStatusText — 복사 버튼 2개 (INT-013 Ste
         '- [ ] 변경 스타일이 props(variant·size·className 등) 조건부인지 확인하고 해당 분기만 수정할지 판단했다.',
       ),
     ).toBe(1);
+  });
+});
+
+describe('buildPrompt — 런타임 절대경로 정규화 (INT-017 AC-6)', () => {
+  const RAW_RUNTIME = {
+    info: {
+      name: 'Card',
+      definition: { file: '/Users/dev/project/src/components/Card.tsx', line: 12, column: 5, precision: 'exact' as const },
+      callSite: { file: '/Users/dev/project/src/App.tsx', line: 20, column: 7, precision: 'exact' as const },
+      owners: ['Card', 'App'],
+      via: 'fiber' as const,
+    },
+    hostSource: { file: '/Users/dev/project/src/components/Card.tsx', line: 18, column: 3, precision: 'exact' as const },
+  };
+
+  it('선택 모드: 정규화된 런타임 결과로 프롬프트에 /Users·~/·file://가 남지 않고 src/ 경로가 담긴다', () => {
+    const normalized = normalizeRuntimeResult(RAW_RUNTIME);
+    const text = buildPrompt({
+      kind: 'selection',
+      selection: { hint: 'div.card', located: null, pageUrl: PAGE, component: normalized.info },
+    });
+    expect(text).toContain('src/components/Card.tsx:12:5');
+    expect(text).toContain('src/App.tsx:20:7');
+    expect(text).not.toContain('/Users');
+    expect(text).not.toContain('~/');
+    expect(text).not.toContain('file://');
+  });
+
+  it('내역 모드: 정규화된 런타임 source·component로 프롬프트에 /Users·~/·file://가 남지 않고 src/ 경로가 담긴다', () => {
+    const normalized = normalizeRuntimeResult(RAW_RUNTIME);
+    const item = change({
+      source: runtimeChangeSource(normalized),
+      component: normalized.info ?? undefined,
+    });
+    const text = buildPrompt(changes(item));
+    expect(text).toContain('- 위치: `src/components/Card.tsx:18:3` (React 런타임 위치)');
+    expect(text).toContain('정의: `src/components/Card.tsx:12:5`');
+    expect(text).toContain('호출부: `src/App.tsx:20:7`');
+    expect(text).not.toContain('/Users');
+    expect(text).not.toContain('~/');
+    expect(text).not.toContain('file://');
   });
 });

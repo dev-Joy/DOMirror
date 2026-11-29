@@ -299,4 +299,79 @@ describe('restoreStale', () => {
     expect(restored).toEqual([change({ stale: true }), change({ id: 'id-2', source: null, stale: true })]);
     expect(restored[0]).not.toHaveProperty('styleProps');
   });
+
+  it('저장소 절대경로 항목을 복원 시 정규화해 메모리 상대경로 항목과 중복 키 없이 1건으로 병합한다 (INT-017 AC-7)', () => {
+    const storedAbs = change({
+      id: 'stored-abs',
+      source: { file: '/Users/dev/project/src/App.tsx', line: 12, column: 5, inherited: false },
+      before: { authored: '8px', computed: '8px' },
+      after: '10px',
+      component: {
+        name: 'App',
+        definition: { file: '/Users/dev/project/src/App.tsx', line: 10, column: 1, precision: 'exact' },
+        callSite: { file: '/Users/dev/project/src/main.tsx', line: 5, column: 3, precision: 'exact' },
+        via: 'fiber',
+      },
+    });
+    const restored = restoreStale([storedAbs]);
+    expect(restored[0].source?.file).toBe('src/App.tsx');
+    expect(restored[0].component?.definition?.file).toBe('src/App.tsx');
+    expect(restored[0].component?.callSite?.file).toBe('src/main.tsx');
+
+    const currentRel = change({
+      id: 'mem-rel',
+      source: { file: 'src/App.tsx', line: 12, column: 5, inherited: false },
+      after: '20px',
+    });
+    const { log, dirty, removed } = mergeLoaded(restored, [currentRel]);
+    expect(log).toHaveLength(1);
+    expect(log[0].id).toBe('stored-abs');
+    expect(log[0].after).toBe('20px');
+    expect(log[0].stale).toBe(false);
+    expect([...dirty]).toEqual(['stored-abs']);
+    expect([...removed]).toEqual(['mem-rel']);
+  });
+
+  it('root가 주어지면 /src/가 없는 저장소 절대경로도 root 기준으로 정규화한다 (INT-017 AC-7)', () => {
+    const storedAbs = change({
+      id: 'stored-pages',
+      source: { file: '/Users/dev/project/pages/Home.tsx', line: 7, column: 2, inherited: false },
+      component: {
+        name: 'Home',
+        definition: { file: '/Users/dev/project/pages/Home.tsx', line: 1, column: 1, precision: 'exact' },
+        via: 'fiber',
+      },
+    });
+    const restored = restoreStale([storedAbs], '/Users/dev/project');
+    expect(restored[0].source?.file).toBe('pages/Home.tsx');
+    expect(restored[0].component?.definition?.file).toBe('pages/Home.tsx');
+  });
+
+  it('손상된 component가 있어도 예외 없이 복원하고 무효 component 필드를 제거하며 source.file은 정규화한다', () => {
+    const withBrokenDef = {
+      ...change({
+        id: 'broken-def',
+        source: { file: '/Users/dev/project/src/App.tsx', line: 12, column: 5, inherited: false },
+      }),
+      component: { name: 'App', definition: { file: 123 } },
+    };
+    const withNonObject = {
+      ...change({
+        id: 'broken-str',
+        source: { file: '/Users/dev/project/pages/Home.tsx', line: 7, column: 2, inherited: false },
+      }),
+      component: 'broken',
+    };
+
+    const restored = restoreStale([withBrokenDef, withNonObject], '/Users/dev/project');
+    expect(restored).toHaveLength(2);
+    expect(restored[0].id).toBe('broken-def');
+    expect(restored[0].source?.file).toBe('src/App.tsx');
+    expect(restored[0].stale).toBe(true);
+    expect(restored[0]).not.toHaveProperty('component');
+    expect(restored[1].id).toBe('broken-str');
+    expect(restored[1].source?.file).toBe('pages/Home.tsx');
+    expect(restored[1].stale).toBe(true);
+    expect(restored[1]).not.toHaveProperty('component');
+  });
 });

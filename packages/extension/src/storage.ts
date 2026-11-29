@@ -1,5 +1,6 @@
 import { DEFAULT_PORT } from '@domirror/shared';
 import { isValidPort } from './relay.js';
+import { normalizeRoot } from './source-path.js';
 
 const PORT_KEY = 'domirror:port';
 
@@ -9,6 +10,10 @@ function changesKey(origin: string): string {
 
 function commentsKey(origin: string): string {
   return `domirror:comments:${origin}`;
+}
+
+function rootKey(origin: string): string {
+  return `domirror:root:${origin}`;
 }
 
 /** 저장값이 배열이 아니면 빈 목록으로 본다. */
@@ -59,4 +64,23 @@ export async function loadPort(): Promise<number> {
 export async function savePort(port: number): Promise<void> {
   if (!isValidPort(port)) throw new RangeError(`잘못된 포트: ${port}`);
   await chrome.storage.local.set({ [PORT_KEY]: port });
+}
+
+/** origin별 프로젝트 루트 설정을 불러온다(INT-017 FR-6). 없거나 문자열이 아니면 null. */
+export async function loadRoot(origin: string): Promise<string | null> {
+  const key = rootKey(origin);
+  const stored = await chrome.storage.local.get(key);
+  const value: unknown = stored[key];
+  return typeof value === 'string' ? normalizeRoot(value) : null;
+}
+
+/** origin별 프로젝트 루트 설정을 저장한다. 빈 값이면 키를 지운다(INT-017 FR-6). */
+export async function saveRoot(origin: string, root: string | null | undefined): Promise<void> {
+  const key = rootKey(origin);
+  const normalized = normalizeRoot(root);
+  if (normalized === null) {
+    await chrome.storage.local.remove(key);
+    return;
+  }
+  await chrome.storage.local.set({ [key]: normalized });
 }

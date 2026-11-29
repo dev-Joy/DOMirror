@@ -1,3 +1,5 @@
+import { toProjectPath } from './source-path.js';
+
 export type LayerSourceMode = 'react-fiber' | 'dom-fallback';
 
 export interface LayerRect {
@@ -277,4 +279,17 @@ export function isLayerSnapshot(value: unknown): value is LayerSnapshot {
     if (!isLayerNode(layer)) return false;
   }
   return true;
+}
+
+/** 3D 레이어 스냅샷의 각 `layer.file`을 프로젝트 상대경로로 정규화한다(INT-017 FR-4). 변경된 레이어가 없으면 입력을 그대로 돌려준다. */
+export function normalizeLayerSnapshot(snapshot: LayerSnapshot, root?: string | null): LayerSnapshot {
+  let changed = false;
+  const layers = snapshot.layers.map((layer) => {
+    if (layer.file === undefined) return layer;
+    const file = toProjectPath(layer.file, root);
+    if (file === layer.file) return layer;
+    changed = true;
+    return { ...layer, file };
+  });
+  return changed ? { ...snapshot, layers } : snapshot;
 }

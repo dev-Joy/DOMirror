@@ -8,6 +8,7 @@ import {
   isRectInViewport,
   MAX_LAYERS,
   normalizeLayers,
+  normalizeLayerSnapshot,
   resolveDomPath,
   sameDomPath,
   type DomPathNode,
@@ -202,5 +203,53 @@ describe('isLayerSnapshot', () => {
     expect(isLayerSnapshot({ ...valid, layers: [{ ...valid.layers[0], domPath: [1, -2] }] })).toBe(false);
     expect(isLayerSnapshot({ ...valid, layers: [{ ...valid.layers[0], file: '' }] })).toBe(false);
     expect(isLayerSnapshot({ ...valid, layers: [{ ...valid.layers[0], isReact: 'yes' }] })).toBe(false);
+  });
+});
+
+describe('normalizeLayerSnapshot (INT-017 AC-8)', () => {
+  const baseLayer = {
+    id: 'L-0',
+    name: 'Card',
+    depth: 0,
+    rect: { x: 0, y: 0, width: 200, height: 100 },
+    domPath: [1, 0],
+    isReact: true,
+  };
+
+  it('각 layer.file 절대경로를 /src/ 휴리스틱과 root 덮어쓰기로 정규화하고 file: undefined는 보존한다', () => {
+    const snapshot: LayerSnapshot = {
+      mode: 'react-fiber',
+      viewport: { width: 1280, height: 720 },
+      truncated: false,
+      layers: [
+        { ...baseLayer, id: 'L-0', file: '/Users/dev/project/src/Card.tsx' },
+        { ...baseLayer, id: 'L-1', name: 'Home', file: '/Users/dev/project/pages/Home.tsx' },
+        { ...baseLayer, id: 'L-2', name: 'NoFile' },
+      ],
+    };
+
+    const defaultNorm = normalizeLayerSnapshot(snapshot);
+    expect(defaultNorm.layers[0].file).toBe('src/Card.tsx');
+    expect(defaultNorm.layers[1].file).toBe('~/project/pages/Home.tsx');
+    expect(defaultNorm.layers[2].file).toBeUndefined();
+    expect(defaultNorm.layers[2]).not.toHaveProperty('file');
+
+    const rootNorm = normalizeLayerSnapshot(snapshot, '/Users/dev/project');
+    expect(rootNorm.layers[0].file).toBe('src/Card.tsx');
+    expect(rootNorm.layers[1].file).toBe('pages/Home.tsx');
+    expect(rootNorm.layers[2].file).toBeUndefined();
+  });
+
+  it('변경된 레이어가 없으면 입력 스냅샷 참조를 그대로 반환한다', () => {
+    const snapshot: LayerSnapshot = {
+      mode: 'react-fiber',
+      viewport: { width: 1280, height: 720 },
+      truncated: false,
+      layers: [
+        { ...baseLayer, id: 'L-0', file: 'src/Card.tsx' },
+        { ...baseLayer, id: 'L-1', name: 'NoFile' },
+      ],
+    };
+    expect(normalizeLayerSnapshot(snapshot)).toBe(snapshot);
   });
 });

@@ -33,6 +33,7 @@ import { readBefore } from './css-read.js';
 import { EditTracker } from './edit-tracker.js';
 import { createExplodedView, EXPLODED_VIEW_CSS, type ExplodedView } from './exploded-view.js';
 import { collectDomFallbackLayers } from './layer-collect.js';
+import { normalizeLayerSnapshot } from './layer-model.js';
 import {
   blockedMessage,
   createSelectionHighlight,
@@ -56,7 +57,13 @@ import {
   type PropsInspector,
 } from './props-inspector.js';
 import { isValidPort } from './relay.js';
-import { LINE_UNVERIFIED, runtimeChangeSource, runtimeSourceLocation, runtimeSourceRefOf } from './runtime-format.js';
+import {
+  LINE_UNVERIFIED,
+  normalizeRuntimeResult,
+  runtimeChangeSource,
+  runtimeSourceLocation,
+  runtimeSourceRefOf,
+} from './runtime-format.js';
 import {
   cancelLayerSnapshotRequest,
   cancelRuntimeInfoRequest,
@@ -70,7 +77,8 @@ import {
   type RuntimeExtras,
 } from './runtime-bridge.js';
 import { countSameSource, locate, locateComponent, selectorHint } from './source-locator.js';
-import { loadComments, loadEntries, loadPort, saveComments, saveEntries, savePort } from './storage.js';
+import { normalizeRoot } from './source-path.js';
+import { loadComments, loadEntries, loadPort, loadRoot, saveComments, saveEntries, savePort, saveRoot } from './storage.js';
 import { createTreeView, TREE_CSS, type TreeView } from './tree-ui.js';
 import { summarize, type ReadComputed, type VerifyItem } from './verify.js';
 
@@ -148,6 +156,9 @@ const PANEL_CSS = `
 }
 .panel-tab-body[hidden] { display: none; }
 .slot:empty { display: none; }
+.root-row { margin-top: 8px; }
+.root-row label { display: flex; gap: 6px; align-items: center; font-size: 12px; }
+.root-row input { flex: 1 1 auto; min-width: 0; font: inherit; }
 .send { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; row-gap: 6px; }
 .send label { display: flex; gap: 4px; align-items: center; }
 .send input { width: 72px; font: inherit; }
@@ -191,6 +202,8 @@ interface Panel {
   setTreeTabEnabled(enabled: boolean, reason?: string): void;
   /** 활성 탭(`props` | `tree`)을 전환한다(INT-015 FR-1). */
   setActiveTab(tab: 'props' | 'tree'): void;
+  /** 프로젝트 루트 입력란 값을 동기화한다(INT-017 FR-6). */
+  setProjectRoot(value: string): void;
   dispose(): void;
 }
 
@@ -213,6 +226,8 @@ interface SendHandlers {
   copyState(): { selection: boolean; changes: boolean };
   /** 3D 레이어 분해도 오버레이 토글(INT-014 FR-1). */
   onToggleExploded(): void;
+  /** 프로젝트 루트 설정 변경(INT-017 FR-6). */
+  onRootChange(raw: string): void;
   comments: {
     /** `pending`·`failed` 코멘트를 `sending`으로 바꾸고 보낼 본문을 돌려준다(FR-3·E-5). */
     beginSend(ids: readonly string[]): ScreenCommentInput[];
@@ -323,6 +338,17 @@ function createPanel(handlers: SendHandlers): Panel {
   treeSlot.dataset.slot = 'tree';
   treeSlot.hidden = true;
 
+  const rootRow = document.createElement('div');
+  rootRow.className = 'root-row';
+  const rootLabel = document.createElement('label');
+  rootLabel.textContent = '프로젝트 루트';
+  const rootInput = document.createElement('input');
+  rootInput.type = 'text';
+  rootInput.placeholder = '/src/ 자동 감지 (선택)';
+  rootInput.dataset.role = 'project-root';
+  rootLabel.append(rootInput);
+  rootRow.append(rootLabel);
+
   const sendRow = document.createElement('div');
   sendRow.className = 'send';
   const portLabel = document.createElement('label');
@@ -363,7 +389,7 @@ function createPanel(handlers: SendHandlers): Panel {
 
   const propsBody = document.createElement('div');
   propsBody.className = 'panel-tab-body';
-  propsBody.append(...slots, sendRow);
+  propsBody.append(...slots, rootRow, sendRow);
 
   panel.append(panelHead, tabBar, propsBody, treeSlot, status);
   shadow.append(panel);
@@ -552,7 +578,13 @@ function createPanel(handlers: SendHandlers): Panel {
   const onTreeTabClick = (): void => {
     if (!treeTabBtn.disabled) setActiveTab('tree');
   };
+  const setProjectRoot = (value: string): void => {
+    if (disposed) return;
+    rootInput.value = value;
+  };
+  const onRootInputChange = (): void => handlers.onRootChange(rootInput.value);
 
+  rootInput.addEventListener('change', onRootInputChange);
   portInput.addEventListener('change', onPortChange);
   sendButton.addEventListener('click', onSendClick);
   verifyButton.addEventListener('click', onVerifyClick);
@@ -580,8 +612,10 @@ function createPanel(handlers: SendHandlers): Panel {
     setExplodedActive,
     setTreeTabEnabled,
     setActiveTab,
+    setProjectRoot,
     dispose() {
       disposed = true;
+      rootInput.removeEventListener('change', onRootInputChange);
       portInput.removeEventListener('change', onPortChange);
       sendButton.removeEventListener('click', onSendClick);
       verifyButton.removeEventListener('click', onVerifyClick);
@@ -648,6 +682,10 @@ class EditSession {
   readonly #onVisibilityChange = (): void => {
     if (!this.#disposed && !document.hidden && this.#livePoll.isRunning()) void this.#refreshPropsOnly();
   };
+  /** origin별 사용자 설정 프로젝트 루트(INT-017 FR-6). */
+  #root: string | null = null;
+  #rootEdited = false;
+  readonly #rootReady: Promise<string | null>;
   #disposed = false;
 
   constructor(panel: Panel, options: { onRuntimeSynced?: (el: Element) => void } = {}) {
@@ -687,26 +725,56 @@ class EditSession {
     });
     this.#renderCommentForm();
 
+    // origin별 프로젝트 루트 설정을 먼저 불러오고, 실패해도 null로 진행해 코멘트·변경 복원을 막지 않는다(INT-017 FR-6).
+    this.#rootReady = loadRoot(origin)
+      .then((root) => {
+        if (this.#disposed || this.#rootEdited) return this.#root;
+        this.#root = root;
+        this.#panel.setProjectRoot(root ?? '');
+        return root;
+      })
+      .catch((error: unknown) => {
+        this.#panel.setStatus('error', `프로젝트 루트 설정을 불러오지 못했습니다: ${errorMessage(error)}`);
+        return this.#root;
+      });
+
     // Q1=A: origin별 로컬 보관분을 복원한다. 손상 항목은 normalizeLoaded가 버린다.
-    loadComments<unknown>(origin)
-      .then((entries) => {
+    this.#rootReady
+      .then((root) => loadComments<unknown>(origin).then((entries) => ({ entries, root })))
+      .then(({ entries, root }) => {
         if (this.#disposed) return;
         // 불러오기 전에 이미 작성한 코멘트가 우선한다(같은 id는 현재 것만 남긴다).
         const currentIds = new Set(this.#comments.map((c) => c.id));
-        this.#comments = [...normalizeLoaded(entries).filter((c) => !currentIds.has(c.id)), ...this.#comments];
+        this.#comments = [...normalizeLoaded(entries, root).filter((c) => !currentIds.has(c.id)), ...this.#comments];
         this.#renderComments();
         this.#renderCommentForm();
       })
       .catch((error: unknown) => this.#panel.setStatus('error', `코멘트를 불러오지 못했습니다: ${errorMessage(error)}`));
 
-    loadEntries<unknown>(origin)
-      .then((entries) => {
+    this.#rootReady
+      .then((root) => loadEntries<unknown>(origin).then((entries) => ({ entries, root })))
+      .then(({ entries, root }) => {
         if (this.#disposed) return;
         // 불러오기 전에 이미 편집한 항목이 우선하고, 합친 결과를 다시 저장한다.
-        const { log, dirty, removed } = mergeLoaded(restoreStale(entries), this.#log);
+        const { log, dirty, removed } = mergeLoaded(restoreStale(entries, root), this.#log);
         this.#setLog(log, { dirty, removed });
       })
       .catch((error: unknown) => this.#panel.setStatus('error', `변경 내역을 불러오지 못했습니다: ${errorMessage(error)}`));
+  }
+
+  onRootChange(raw: string): void {
+    this.#rootEdited = true;
+    const normalized = normalizeRoot(raw);
+    this.#root = normalized;
+    this.#panel.setProjectRoot(normalized ?? '');
+    saveRoot(this.#origin, normalized).catch((error: unknown) =>
+      this.#panel.setStatus('error', `프로젝트 루트를 저장하지 못했습니다: ${errorMessage(error)}`),
+    );
+  }
+
+  async resolveProjectRoot(): Promise<string | null> {
+    await this.#rootReady;
+    return this.#root;
   }
 
   selectedElement(): Element | null {
@@ -753,8 +821,9 @@ class EditSession {
 
   /** main world 브리지에 런타임 정보를 묻고, 응답이 현재 선택과 맞을 때만 반영한다(FR-1·FR-2). */
   async #loadRuntime(el: Element, seq: number, options: { syncTree: boolean } = { syncTree: true }): Promise<void> {
-    const runtime = await requestRuntimeInfo(el);
+    const [raw] = await Promise.all([requestRuntimeInfo(el), this.#rootReady]);
     if (this.#disposed || seq !== this.#runtimeSeq || this.#selected !== el) return;
+    const runtime = raw ? normalizeRuntimeResult(raw, this.#root) : null;
     this.#runtime = runtime;
     this.#runtimeEl = runtime ? el : null;
     this.#renderSelection();
@@ -1251,6 +1320,7 @@ function activate(): void {
       if (explodedView.isOpen()) explodedView.close();
       else void explodedView.open();
     },
+    onRootChange: (raw) => current.onRootChange(raw),
     comments: {
       beginSend: (ids) => current.beginCommentSend(ids),
       finishSend: (ids, result) => current.finishCommentSend(ids, result),
@@ -1338,8 +1408,8 @@ function activate(): void {
   explodedView = createExplodedView({
     overlayRoot: currentPanel.shadow,
     collectLayers: async () => {
-      const fiberSnapshot = await requestLayerSnapshot();
-      if (fiberSnapshot && fiberSnapshot.layers.length > 0) return fiberSnapshot;
+      const [fiberSnapshot, root] = await Promise.all([requestLayerSnapshot(), current.resolveProjectRoot()]);
+      if (fiberSnapshot && fiberSnapshot.layers.length > 0) return normalizeLayerSnapshot(fiberSnapshot, root);
       return collectDomFallbackLayers(document, {
         viewport: { width: window.innerWidth, height: window.innerHeight },
         isExcluded: (el) => el === currentPanel.host || el.tagName.toUpperCase() === HOST_TAG.toUpperCase(),

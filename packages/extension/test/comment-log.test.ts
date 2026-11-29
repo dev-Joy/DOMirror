@@ -186,6 +186,39 @@ describe('normalizeLoaded', () => {
     expect(broken).not.toHaveProperty('component');
     expect(next.find((c) => c.id === 'legacy')).not.toHaveProperty('component');
   });
+
+  it('저장된 절대경로 source.file과 component definition·callSite를 로드 시 정규화한다 (INT-017 AC-7)', () => {
+    const absComment = comment({
+      id: 'abs-1',
+      source: { file: '/Users/dev/project/src/components/Card.tsx', line: 12, column: 5, inherited: false },
+      component: {
+        name: 'Card',
+        definition: { file: '/Users/dev/project/src/components/Card.tsx', line: 10, column: 1, precision: 'exact' },
+        callSite: { file: '/Users/dev/project/src/App.tsx', line: 20, column: 7, precision: 'exact' },
+        via: 'fiber',
+      },
+      send: 'sent',
+    });
+
+    const next = normalizeLoaded([absComment]);
+    expect(next[0]!.source.file).toBe('src/components/Card.tsx');
+    expect(next[0]!.component?.definition?.file).toBe('src/components/Card.tsx');
+    expect(next[0]!.component?.callSite?.file).toBe('src/App.tsx');
+
+    const rootComment = comment({
+      id: 'abs-root',
+      source: { file: '/Users/dev/project/pages/Home.tsx', line: 3, column: 1, inherited: false },
+      component: {
+        name: 'Home',
+        definition: { file: '/Users/dev/project/pages/Home.tsx', line: 1, column: 1, precision: 'exact' },
+        via: 'fiber',
+      },
+      send: 'sent',
+    });
+    const withRoot = normalizeLoaded([rootComment], '/Users/dev/project');
+    expect(withRoot[0]!.source.file).toBe('pages/Home.tsx');
+    expect(withRoot[0]!.component?.definition?.file).toBe('pages/Home.tsx');
+  });
 });
 
 describe('commentsForPage', () => {
