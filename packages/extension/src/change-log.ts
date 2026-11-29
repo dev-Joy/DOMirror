@@ -42,7 +42,12 @@ export function recordChange(log: readonly LocalChange[], next: LocalChange, act
   const index = log.findIndex((c) => changeKey(c) === key);
   if (index === -1) return [...log, next];
   const existing = log[index];
-  const merged: LocalChange = { ...existing, after: next.after, stale: false };
+  const merged: LocalChange = {
+    ...existing,
+    after: next.after,
+    stale: false,
+    ...(next.styleProps !== undefined ? { styleProps: next.styleProps } : {}),
+  };
   return log.map((c, i) => (i === index ? merged : c));
 }
 
@@ -124,9 +129,12 @@ export function diffLog(prev: readonly LocalChange[], next: readonly LocalChange
   return { dirty, removed };
 }
 
-/** 저장소에서 읽은 항목을 복원 상태로 표시한다(E-6). 형태가 맞지 않는 값은 버린다. */
+/** 저장소에서 읽은 항목을 복원 상태로 표시한다(E-6). 형태가 맞지 않는 값은 버리고 styleProps는 제거한다(INT-016). */
 export function restoreStale(entries: readonly unknown[]): LocalChange[] {
-  return entries.filter(isLocalChange).map((c) => ({ ...c, stale: true }));
+  return entries.filter(isLocalChange).map((c) => {
+    const { styleProps: _styleProps, ...rest } = c;
+    return { ...rest, stale: true };
+  });
 }
 
 function isLocalChange(value: unknown): value is LocalChange {

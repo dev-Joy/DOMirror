@@ -23,6 +23,13 @@ export interface InstanceCount {
   capped: boolean;
 }
 
+/** 스타일 조건부 props 화이트리스트(INT-016). 최상위 원시 문자열만 허용하며 민감 키는 포함하지 않는다. */
+export interface StyleWhitelistProps {
+  variant?: string;
+  size?: string;
+  className?: string;
+}
+
 export interface StyleChange {
   id: string;
   source: {
@@ -42,6 +49,8 @@ export interface StyleChange {
   createdAt: string;
   /** 변경 기록 시점의 같은 컴포넌트 화면 렌더 수(선택, INT-012 FR-8). */
   instanceCount?: InstanceCount;
+  /** 변경 기록 시점의 스타일 조건부 화이트리스트 props(선택, INT-016). */
+  styleProps?: StyleWhitelistProps;
   status: 'pending' | 'applied';
 }
 

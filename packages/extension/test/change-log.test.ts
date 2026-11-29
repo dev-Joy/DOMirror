@@ -118,6 +118,13 @@ describe('recordChange', () => {
     expect(() => recordChange(log, change({ id: 'id-2', after: '30px' }), true)).not.toThrow();
     expect(log[0].after).toBe('12px');
   });
+
+  it('병합 시 최신 styleProps를 갱신한다 (INT-016)', () => {
+    let log = recordChange([], change({ styleProps: { variant: 'primary' } }), true);
+    log = recordChange(log, change({ id: 'id-2', after: '20px', styleProps: { variant: 'danger', size: 'lg' } }), true);
+    expect(log).toHaveLength(1);
+    expect(log[0].styleProps).toEqual({ variant: 'danger', size: 'lg' });
+  });
 });
 
 describe('originalValue', () => {
@@ -187,6 +194,16 @@ describe('sendable', () => {
     expect(out[1]).not.toHaveProperty('instanceCount');
     for (const c of out) expect(c).not.toHaveProperty('props');
     expect(JSON.stringify(out)).not.toContain('props');
+  });
+
+  it('styleProps는 설정된 항목만 전송 계약에 보존하고 미설정 항목은 생략한다 (INT-016)', () => {
+    const log = [
+      change({ styleProps: { variant: 'primary', className: 'btn' } }),
+      change({ id: 'id-2', property: 'color' }),
+    ];
+    const out = sendable(log);
+    expect(out[0].styleProps).toEqual({ variant: 'primary', className: 'btn' });
+    expect(out[1]).not.toHaveProperty('styleProps');
   });
 });
 
@@ -271,8 +288,15 @@ describe('diffLog', () => {
 });
 
 describe('restoreStale', () => {
-  it('저장소 항목을 stale로 표시하고 형태가 깨진 값은 버린다 (E-6)', () => {
-    const restored = restoreStale([change(), { id: 1 }, null, 'x', change({ id: 'id-2', source: null })]);
+  it('저장소 항목을 stale로 표시하고 형태가 깨진 값은 버리며 styleProps를 제거한다 (E-6·INT-016)', () => {
+    const restored = restoreStale([
+      change({ styleProps: { variant: 'primary' } }),
+      { id: 1 },
+      null,
+      'x',
+      change({ id: 'id-2', source: null }),
+    ]);
     expect(restored).toEqual([change({ stale: true }), change({ id: 'id-2', source: null, stale: true })]);
+    expect(restored[0]).not.toHaveProperty('styleProps');
   });
 });

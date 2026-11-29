@@ -48,10 +48,18 @@ import { createMeasureOverlay, MEASURE_CSS, type MeasureOverlay } from './overla
 import { createPicker, PICKER_CSS, type BlockedReason, type Picker } from './picker.js';
 import { buildPrompt, changesPromptInput, copyStatusText, type PromptInput } from './prompt.js';
 import { EDITABLE_PROPERTIES } from './properties.js';
+import {
+  createLivePollController,
+  createPropsInspector,
+  PROPS_INSPECTOR_CSS,
+  type LivePollController,
+  type PropsInspector,
+} from './props-inspector.js';
 import { isValidPort } from './relay.js';
 import { LINE_UNVERIFIED, runtimeChangeSource, runtimeSourceLocation, runtimeSourceRefOf } from './runtime-format.js';
 import {
   cancelLayerSnapshotRequest,
+  cancelRuntimeInfoRequest,
   cancelTreeRequests,
   clearComponentTreeCache,
   requestComponentTree,
@@ -158,6 +166,8 @@ interface Panel {
   shadow: ShadowRoot;
   /** 위치 표시 자리(배치 E). */
   locationSlot: HTMLElement;
+  /** 중첩 Props 인스펙터 자리(INT-016). */
+  propsInspectorSlot: HTMLElement;
   editorSlot: HTMLElement;
   /** 코멘트 입력·목록 자리(FR-1·FR-7). */
   commentsSlot: HTMLElement;
@@ -250,7 +260,15 @@ function createPanel(handlers: SendHandlers): Panel {
   const shadow = host.attachShadow({ mode: 'open' });
   const sheet = new CSSStyleSheet();
   sheet.replaceSync(
-    PANEL_CSS + LOCATION_CSS + EDITOR_CSS + PICKER_CSS + MEASURE_CSS + COMMENTS_CSS + EXPLODED_VIEW_CSS + TREE_CSS,
+    PANEL_CSS +
+      LOCATION_CSS +
+      PROPS_INSPECTOR_CSS +
+      EDITOR_CSS +
+      PICKER_CSS +
+      MEASURE_CSS +
+      COMMENTS_CSS +
+      EXPLODED_VIEW_CSS +
+      TREE_CSS,
   );
   shadow.adoptedStyleSheets = [sheet];
 
@@ -292,8 +310,8 @@ function createPanel(handlers: SendHandlers): Panel {
   treeTabBtn.title = 'React 컴포넌트 트리를 확인하는 중…';
   tabBar.append(propsTabBtn, treeTabBtn);
 
-  // 이후 배치가 채울 빈 자리: 위치 표시(E), 편집 필드(F), 코멘트(FR-1·FR-7), 변경 목록(F), 반영 확인(FR-5), 간격 보기(G).
-  const slots = ['location', 'editor', 'comments', 'changes', 'verify', 'measure'].map((name) => {
+  // 이후 배치가 채울 빈 자리: 위치 표시(E), Props 인스펙터(INT-016), 편집 필드(F), 코멘트(FR-1·FR-7), 변경 목록(F), 반영 확인(FR-5), 간격 보기(G).
+  const slots = ['location', 'propsInspector', 'editor', 'comments', 'changes', 'verify', 'measure'].map((name) => {
     const section = document.createElement('section');
     section.className = 'slot';
     section.dataset.slot = name;
@@ -340,7 +358,7 @@ function createPanel(handlers: SendHandlers): Panel {
   status.className = 'status';
   status.setAttribute('role', 'status');
 
-  const [locationSlot, editorSlot, commentsSlot, changesSlot, verifySlot, measureSlot] = slots;
+  const [locationSlot, propsInspectorSlot, editorSlot, commentsSlot, changesSlot, verifySlot, measureSlot] = slots;
   renderLocation(locationSlot, { kind: 'idle' });
 
   const propsBody = document.createElement('div');
@@ -548,6 +566,7 @@ function createPanel(handlers: SendHandlers): Panel {
     host,
     shadow,
     locationSlot,
+    propsInspectorSlot,
     editorSlot,
     commentsSlot,
     changesSlot,
@@ -622,12 +641,30 @@ class EditSession {
   /** 마지막 반영 확인 결과. 다음 반영 확인·전송·끄기 때까지 유지한다(FR-5). */
   #verify: VerifyItem[] = [];
   readonly #onRuntimeSynced?: (el: Element) => void;
+  /** 중첩 Props 인스펙터 UI(INT-016). */
+  readonly #propsInspector: PropsInspector;
+  /** 실시간 Props 폴링 컨트롤러(INT-016). */
+  readonly #livePoll: LivePollController;
+  readonly #onVisibilityChange = (): void => {
+    if (!this.#disposed && !document.hidden && this.#livePoll.isRunning()) void this.#refreshPropsOnly();
+  };
   #disposed = false;
 
   constructor(panel: Panel, options: { onRuntimeSynced?: (el: Element) => void } = {}) {
     this.#panel = panel;
     this.#onRuntimeSynced = options.onRuntimeSynced;
     this.#highlight = createSelectionHighlight(panel.shadow);
+    this.#propsInspector = createPropsInspector(panel.propsInspectorSlot, {
+      onRefresh: () => void this.#refreshPropsOnly(),
+      onToggleLive: (enabled) => this.#toggleLiveProps(enabled),
+    });
+    this.#livePoll = createLivePollController({
+      onTick: () => this.#refreshPropsOnly(),
+      shouldStop: () => this.#disposed || !this.#selected || !this.#selected.isConnected,
+      shouldPause: () => document.hidden,
+      onStop: () => this.#renderPropsInspector(),
+    });
+    document.addEventListener('visibilitychange', this.#onVisibilityChange);
     const origin = this.#origin;
     this.#sync = new ChangeSync(
       { load: () => loadEntries<unknown>(origin), save: (entries) => saveEntries(origin, entries) },
@@ -679,13 +716,15 @@ class EditSession {
   select(el: Element): void {
     this.#selected = el;
     this.#highlight.set(el);
+    this.#livePoll.stop();
     this.#resetRuntime();
     this.#renderSelection();
+    this.#renderPropsInspector(true);
     this.#renderEditor();
     this.#renderCommentForm();
     this.#panel.refreshCopy();
     // 플러그인 위치 유무와 관계없이 브리지에 1회 묻는다(INT-012 FR-1·D-03). 플러그인 위치가 있으면 props·instanceCount만 쓴다.
-    void this.#loadRuntime(el, this.#runtimeSeq);
+    void this.#loadRuntime(el, this.#runtimeSeq, { syncTree: true });
   }
 
   blocked(reason: BlockedReason): void {
@@ -696,8 +735,10 @@ class EditSession {
     }
     this.#selected = null;
     this.#highlight.set(null);
+    this.#livePoll.stop();
     this.#resetRuntime();
     renderLocation(this.#panel.locationSlot, { kind: 'blocked', reason });
+    this.#renderPropsInspector(true);
     this.#renderEditor();
     this.#renderCommentForm();
     this.#panel.refreshCopy();
@@ -711,22 +752,54 @@ class EditSession {
   }
 
   /** main world 브리지에 런타임 정보를 묻고, 응답이 현재 선택과 맞을 때만 반영한다(FR-1·FR-2). */
-  async #loadRuntime(el: Element, seq: number): Promise<void> {
+  async #loadRuntime(el: Element, seq: number, options: { syncTree: boolean } = { syncTree: true }): Promise<void> {
     const runtime = await requestRuntimeInfo(el);
     if (this.#disposed || seq !== this.#runtimeSeq || this.#selected !== el) return;
     this.#runtime = runtime;
     this.#runtimeEl = runtime ? el : null;
     this.#renderSelection();
+    this.#renderPropsInspector();
     this.#renderCommentForm();
-    // `requestRuntimeInfo`가 `BRIDGE_MARKER_ATTR`을 제거한 직후 트리 동기화를 순차 실행한다(INT-015).
-    this.#onRuntimeSynced?.(el);
+    // 요소 최초 선택 시에만 `BRIDGE_MARKER_ATTR` 제거 직후 트리 동기화를 실행한다(INT-015·INT-016).
+    if (options.syncTree) this.#onRuntimeSynced?.(el);
+  }
+
+  /** 수동 새로고침 및 실시간 폴링 틱: 컴포넌트 트리 재조회 없이 선택 요소의 props만 갱신한다(INT-016). */
+  async #refreshPropsOnly(): Promise<void> {
+    const el = this.#selected;
+    if (this.#disposed || !el) return;
+    if (!el.isConnected) {
+      this.#livePoll.stop();
+      this.#renderPropsInspector();
+      return;
+    }
+    this.#runtimeSeq += 1;
+    await this.#loadRuntime(el, this.#runtimeSeq, { syncTree: false });
+  }
+
+  #toggleLiveProps(enabled: boolean): void {
+    if (enabled) this.#livePoll.start();
+    else this.#livePoll.stop();
+    this.#renderPropsInspector();
+  }
+
+  #renderPropsInspector(resetExpanded = false): void {
+    const el = this.#selected;
+    const tree = el && this.#runtimeEl === el ? this.#runtime?.propsTree : undefined;
+    this.#propsInspector.update({
+      visible: tree !== undefined,
+      tree,
+      live: this.#livePoll.isRunning(),
+      resetExpanded,
+    });
   }
 
   /** 제출 시점에 런타임 정보가 아직 없으면 한 번 더 묻는다(300ms 타임아웃, FR-1). */
   async #ensureRuntime(el: Element): Promise<RuntimeBridgeResult | null> {
     if (locate(el) !== null) return null;
     if (this.#runtimeEl === el && this.#runtime) return this.#runtime;
-    await this.#loadRuntime(el, this.#runtimeSeq);
+    this.#runtimeSeq += 1;
+    await this.#loadRuntime(el, this.#runtimeSeq, { syncTree: false });
     return this.#runtimeEl === el ? this.#runtime : null;
   }
 
@@ -737,6 +810,7 @@ class EditSession {
     const located = locate(el);
     const component = locateComponent(el);
     const sameSource = located ? countSameSource(formatSourceLocation(located.location)) : 0;
+    const hasPropsTree = this.#runtimeEl === el && this.#runtime?.propsTree !== undefined;
     renderLocation(this.#panel.locationSlot, {
       kind: 'selected',
       hint: selectorHint(el),
@@ -744,6 +818,7 @@ class EditSession {
       sameSource,
       component,
       runtime: located ? null : this.#runtime,
+      hasPropsTree,
       ...this.#runtimeExtras(el),
     });
   }
@@ -857,6 +932,10 @@ class EditSession {
 
   dispose(): void {
     this.#disposed = true;
+    this.#livePoll.dispose();
+    this.#propsInspector.dispose();
+    document.removeEventListener('visibilitychange', this.#onVisibilityChange);
+    cancelRuntimeInfoRequest();
     this.#observer.disconnect();
     this.#highlight.dispose();
     this.#pins.dispose();
@@ -891,6 +970,7 @@ class EditSession {
     const located = locate(el);
     const component = this.#runtimeInfo(el);
     const extras = this.#runtimeExtras(el);
+    const styleProps = this.#runtimeEl === el ? this.#runtime?.styleProps : undefined;
     // 플러그인 위치가 없으면 이미 받은 런타임 위치로 채운다(대기 없음, INT-013 FR-5). 결과 미도착이면 null(현행).
     const runtime = located === null && this.#runtimeEl === el ? this.#runtime : null;
     const change: LocalChange = {
@@ -900,6 +980,7 @@ class EditSession {
       ...(component ? { component } : {}),
       ...(component && runtime?.fallbackFrom ? { fallbackFrom: runtime.fallbackFrom } : {}),
       ...(extras.instanceCount ? { instanceCount: extras.instanceCount } : {}),
+      ...(styleProps ? { styleProps } : {}),
       selectorHint: selectorHint(el),
       property,
       // 적용 전에 읽는다(이 요소의 원래 값 판정에도 쓴다). 같은 key의 연속 편집이면 recordChange가 최초 값을 유지한다.

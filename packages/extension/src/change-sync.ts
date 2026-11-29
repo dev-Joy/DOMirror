@@ -19,12 +19,18 @@ function idOf(value: unknown): string | null {
   return typeof id === 'string' ? id : null;
 }
 
+/** `chrome.storage.local` 저장 전 `styleProps`를 명시적으로 제거한다(INT-016 저장소 격리). */
+function stripForStorage(change: LocalChange): Omit<LocalChange, 'styleProps'> {
+  const { styleProps: _styleProps, ...rest } = change;
+  return rest;
+}
+
 /**
  * 저장소 값과 이 세션 목록을 합친다. 다른 세션의 항목은 그대로 두고(유실 0),
- * `removed` id는 빼고, `dirty` id는 이 세션 값으로 바꾸거나 뒤에 붙인다.
+ * `removed` id는 빼고, `dirty` id는 이 세션 값(`styleProps` 제외)으로 바꾸거나 뒤에 붙인다.
  */
 export function mergeForSave(stored: readonly unknown[], log: readonly LocalChange[], diff: LogDiff): unknown[] {
-  const mine = new Map(log.filter((c) => diff.dirty.has(c.id)).map((c) => [c.id, c]));
+  const mine = new Map(log.filter((c) => diff.dirty.has(c.id)).map((c) => [c.id, stripForStorage(c)]));
   const out: unknown[] = [];
   const written = new Set<string>();
   for (const entry of stored) {

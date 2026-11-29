@@ -494,4 +494,23 @@ describe('changesPromptInput·copyStatusText — 복사 버튼 2개 (INT-013 Ste
     const input = changesPromptInput([change(), change({ id: 'id-2', source: null, selectorHint: 'em' })], new Map());
     expect(input && copyStatusText(input)).toBe('프롬프트를 복사했습니다: 변경 2건(위치 미확인 1건)');
   });
+
+  it('다건 변경·갱신된 props 스냅샷이 반영되어도 PROPS_CHECK_ITEM은 1회만 출력한다 (INT-016 회귀)', () => {
+    const first = change({ property: 'color', after: '#fff' });
+    const second = change({ id: 'id-2', property: 'padding-top', after: '16px' });
+    const propsMap = new Map<string, string>([
+      [changeKey(first), '{ variant: "danger", size: "lg" }'],
+      [changeKey(second), '{ variant: "danger", size: "lg" }'],
+    ]);
+    const input = changesPromptInput([first, second], propsMap);
+    expect(input).not.toBeNull();
+    const text = buildPrompt(input!);
+    expect(text).toContain('- props: { variant: "danger", size: "lg" }');
+    expect(
+      count(
+        text,
+        '- [ ] 변경 스타일이 props(variant·size·className 등) 조건부인지 확인하고 해당 분기만 수정할지 판단했다.',
+      ),
+    ).toBe(1);
+  });
 });

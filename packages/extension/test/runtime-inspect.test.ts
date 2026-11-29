@@ -65,4 +65,48 @@ describe('inspectFiber (AC-4·AC-8)', () => {
     const host: FiberLike = { tag: 5, type: 'div', return: hostRoot };
     expect(inspectFiber(host, 'fiber')).toEqual({ info: null });
   });
+
+  it('propsTree와 styleProps를 추출·첨부하고 result.info를 오염시키지 않는다 (INT-016)', () => {
+    const props = {
+      variant: 'primary',
+      size: 'lg',
+      className: 'btn-primary',
+      nested: { count: 2, secretToken: SECRET },
+    };
+    const { host } = makeTree(props);
+    const result = inspectFiber(host, 'fiber');
+
+    expect(() => structuredClone(result)).not.toThrow();
+    expect(result.propsTree?.kind).toBe('object');
+    expect(JSON.stringify(result.propsTree)).not.toContain(SECRET);
+    expect(result.styleProps).toEqual({ variant: 'primary', size: 'lg', className: 'btn-primary' });
+    expect(result.info).not.toHaveProperty('propsTree');
+    expect(result.info).not.toHaveProperty('styleProps');
+  });
+
+  it('current.memoizedProps getter가 예외를 던지면 nearest.memoizedProps로 폴백한다 (INT-016)', () => {
+    const { card, hostRoot } = makeTree({ title: 'committed' });
+    Object.defineProperty(card, 'memoizedProps', {
+      get() {
+        throw new Error('memoizedProps getter failed');
+      },
+      configurable: true,
+    });
+    const workCard: FiberLike = {
+      tag: 0,
+      type: Card,
+      return: hostRoot,
+      alternate: card,
+      memoizedProps: { variant: 'secondary', size: 'sm', title: 'fallback' },
+    };
+    card.alternate = workCard;
+    const workHost: FiberLike = { tag: 5, type: 'div', return: workCard };
+
+    const result = inspectFiber(workHost, 'fiber');
+
+    expect(() => structuredClone(result)).not.toThrow();
+    expect(result.props).toContain('title: "fallback"');
+    expect(result.propsTree?.kind).toBe('object');
+    expect(result.styleProps).toEqual({ variant: 'secondary', size: 'sm' });
+  });
 });

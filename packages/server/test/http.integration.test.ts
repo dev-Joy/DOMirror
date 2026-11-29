@@ -367,4 +367,56 @@ describe('domirror server (HTTP + MCP)', () => {
       await client.close();
     }
   });
+
+  it('styleProps 선택 필드: 화이트리스트 3키 보존, 미포함 하위 호환, 비정상 400 및 비화이트리스트 키 strip (INT-016)', async () => {
+    const withStyleProps: StyleChangeInput = {
+      ...change,
+      id: 'chg-sp-full',
+      styleProps: { variant: 'primary', size: 'lg', className: 'btn-primary' },
+    };
+    const mixed = {
+      ...change,
+      id: 'chg-sp-mixed',
+      property: 'color',
+      styleProps: { variant: 'secondary', apiToken: 'secret-value', onClick: 'fn' },
+    };
+    const legacy: StyleChangeInput = { ...change, id: 'chg-sp-legacy', property: 'margin' };
+
+    const posted = await postChanges(JSON.stringify({ changes: [withStyleProps, mixed, legacy] }), {
+      Origin: EXTENSION_ORIGIN,
+    });
+    expect(posted.status).toBe(200);
+
+    // 빈 객체, 비화이트리스트 키만 포함, 200자 초과 문자열은 400으로 거부한다.
+    const invalidCases = [
+      { ...change, id: 'chg-sp-empty', styleProps: {} },
+      { ...change, id: 'chg-sp-nonwl', styleProps: { apiToken: 'secret', foo: 'bar' } },
+      { ...change, id: 'chg-sp-toolong', styleProps: { className: 'x'.repeat(201) } },
+    ];
+    for (const invalid of invalidCases) {
+      expect((await postChanges(JSON.stringify({ changes: [invalid] }), { Origin: EXTENSION_ORIGIN })).status).toBe(400);
+    }
+
+    const client = new Client({ name: 'domirror-test', version: '0.0.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}${MCP_PATH}`)));
+    try {
+      const listed = await client.callTool({ name: 'list_pending_changes', arguments: {} });
+      expect(listed.isError).not.toBe(true);
+      const pending = (listed.structuredContent as { changes: { id: string; styleProps?: Record<string, unknown> }[] }).changes;
+      expect(pending.find((c) => c.id === 'chg-sp-full')?.styleProps).toEqual({
+        variant: 'primary',
+        size: 'lg',
+        className: 'btn-primary',
+      });
+      expect(pending.find((c) => c.id === 'chg-sp-mixed')?.styleProps).toEqual({ variant: 'secondary' });
+      expect(pending.find((c) => c.id === 'chg-sp-legacy')).not.toHaveProperty('styleProps');
+
+      await client.callTool({
+        name: 'mark_changes_applied',
+        arguments: { ids: ['chg-sp-full', 'chg-sp-mixed', 'chg-sp-legacy'] },
+      });
+    } finally {
+      await client.close();
+    }
+  });
 });

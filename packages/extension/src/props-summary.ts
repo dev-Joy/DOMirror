@@ -88,7 +88,7 @@ function summarizeUnsafe(value: unknown, depth: number, ancestors: Set<object>):
   }
 }
 
-function functionName(fn: unknown): string {
+export function functionName(fn: unknown): string {
   try {
     const name = (fn as { name?: unknown }).name;
     return typeof name === 'string' ? name : '';
@@ -97,7 +97,7 @@ function functionName(fn: unknown): string {
   }
 }
 
-function reactElementText(value: object): string | null {
+export function reactElementText(value: object): string | null {
   const record = value as { $$typeof?: unknown; type?: unknown };
   if (!REACT_ELEMENT_TYPES.has(record.$$typeof)) return null;
   const type = record.type;
@@ -105,7 +105,7 @@ function reactElementText(value: object): string | null {
   return `<${nameOfType(type) ?? 'Anonymous'}>`;
 }
 
-function domNodeText(value: object): string | null {
+export function domNodeText(value: object): string | null {
   const record = value as { nodeType?: unknown; nodeName?: unknown };
   if (typeof record.nodeType !== 'number' || typeof record.nodeName !== 'string') return null;
   return `[Node ${record.nodeName.toLowerCase()}]`;

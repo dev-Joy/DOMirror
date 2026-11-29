@@ -5,6 +5,7 @@ import {
   type ComponentRuntimeInfo,
   type InstanceCount,
   type RuntimeSourceRef,
+  type StyleWhitelistProps,
 } from '@domirror/shared';
 import {
   isComponentTreeSnapshot,
@@ -14,6 +15,7 @@ import {
 import { isLayerSnapshot, MAX_LAYERS, type LayerSnapshot } from './layer-model.js';
 import { elementBlockedReason } from './picker.js';
 import { PROPS_SUMMARY_MAX } from './props-summary.js';
+import { isPropsTreeNode, sanitizeStyleWhitelistProps, type PropsTreeNode } from './props-tree.js';
 import { isComponentRuntimeInfo, isInstanceCount, isRuntimeSourceRef } from './runtime-format.js';
 
 /** 브리지 응답 본문 중 표시·전송에 쓰는 값만 담는다(NFR-3). */
@@ -22,6 +24,10 @@ export interface RuntimeBridgeResult {
   hostSource?: RuntimeSourceRef;
   /** MAIN world에서 요약·마스킹한 props(최대 PROPS_SUMMARY_MAX자). 로컬 전용 — 저장·전송 금지(NFR-4). */
   props?: string;
+  /** MAIN world에서 직렬화·마스킹한 중첩 props 트리(INT-016). 로컬 전용 — 저장·전송 금지. */
+  propsTree?: PropsTreeNode;
+  /** 스타일 조건부 화이트리스트 props(INT-016). StyleChange 선택 필드 전송용(저장소 격리). */
+  styleProps?: StyleWhitelistProps;
   /** 같은 컴포넌트 화면 렌더 수(FR-5). */
   instanceCount?: InstanceCount;
   /** 라이브러리 컴포넌트 위치 대신 상위 위치를 쓸 때 원래 컴포넌트 이름(INT-013 FR-3). 로컬 전용. */
@@ -62,12 +68,16 @@ export function isBridgeResult(message: unknown, id: string): message is BridgeR
   return data.info === null || isComponentRuntimeInfo(data.info);
 }
 
-/** 검증 통과 메시지에서 표시용 값만 고른다. 형식이 틀린 props·instanceCount는 그 필드만 버린다(spec §6, AC-4). */
+/** 검증 통과 메시지에서 표시용 값만 고른다. 형식이 틀린 props·propsTree·styleProps·instanceCount는 그 필드만 버린다(spec §6, AC-4). */
 export function toRuntimeBridgeResult(message: BridgeResultMessage): RuntimeBridgeResult {
   const result: RuntimeBridgeResult = { info: message.info };
   if (message.hostSource !== undefined) result.hostSource = message.hostSource;
   const props: unknown = message.props;
   if (typeof props === 'string' && props.length > 0 && props.length <= PROPS_SUMMARY_MAX) result.props = props;
+  const propsTree: unknown = message.propsTree;
+  if (isPropsTreeNode(propsTree)) result.propsTree = propsTree;
+  const styleProps = sanitizeStyleWhitelistProps(message.styleProps);
+  if (styleProps !== undefined) result.styleProps = styleProps;
   const instanceCount: unknown = message.instanceCount;
   if (isInstanceCount(instanceCount)) result.instanceCount = { count: instanceCount.count, capped: instanceCount.capped };
   const fallbackFrom: unknown = message.fallbackFrom;
@@ -75,6 +85,13 @@ export function toRuntimeBridgeResult(message: BridgeResultMessage): RuntimeBrid
     result.fallbackFrom = fallbackFrom;
   }
   return result;
+}
+
+/** 진행 중인 런타임 inspect 요청이 있으면 즉시 취소(null 정산)하고 프로브 마커를 정리한다(INT-016). */
+export function cancelRuntimeInfoRequest(): void {
+  const previous = inflight;
+  inflight = null;
+  previous?.cancel();
 }
 
 function nextRequestId(): string {

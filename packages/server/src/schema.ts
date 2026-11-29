@@ -8,6 +8,7 @@ import type {
   ScreenCommentInput,
   StyleChange,
   StyleChangeInput,
+  StyleWhitelistProps,
 } from '@domirror/shared';
 import { BRIDGE_OWNER_MAX } from '@domirror/shared';
 import * as z from 'zod/v4';
@@ -15,6 +16,8 @@ import * as z from 'zod/v4';
 const PositiveInt = z.number().int().positive();
 /** 코멘트의 자유 서술 보조 문자열(`selectorHint`·`pageUrl`) 상한. */
 const TEXT_MAX = 2048;
+/** 스타일 화이트리스트 props 각 값의 최대 길이(INT-016). */
+const STYLE_PROP_MAX = 200;
 /** 런타임 위치의 정확도(INT-011 FR-5). 변경 source에서는 미기재=빌드 플러그인 위치다(INT-013). */
 const LocationPrecisionSchema = z.enum(['exact', 'line-unverified']) satisfies z.ZodType<LocationPrecision>;
 
@@ -23,6 +26,17 @@ const InstanceCountSchema = z.object({
   count: PositiveInt,
   capped: z.boolean(),
 }) satisfies z.ZodType<InstanceCount>;
+
+/** 스타일 조건부 props 화이트리스트(INT-016). 최소 1개 키를 포함해야 하며 비화이트리스트 키는 zod 기본 strip으로 제거된다. */
+const StyleWhitelistPropsSchema = z
+  .object({
+    variant: z.string().min(1).max(STYLE_PROP_MAX).optional(),
+    size: z.string().min(1).max(STYLE_PROP_MAX).optional(),
+    className: z.string().min(1).max(STYLE_PROP_MAX).optional(),
+  })
+  .refine((v) => v.variant !== undefined || v.size !== undefined || v.className !== undefined, {
+    message: 'styleProps must contain at least one whitelist key',
+  }) satisfies z.ZodType<StyleWhitelistProps>;
 
 export const StyleChangeInputSchema = z.object({
   id: z.string().min(1),
@@ -44,6 +58,7 @@ export const StyleChangeInputSchema = z.object({
   pageUrl: z.string(),
   createdAt: z.string(),
   instanceCount: InstanceCountSchema.optional(),
+  styleProps: StyleWhitelistPropsSchema.optional(),
 }) satisfies z.ZodType<StyleChangeInput>;
 
 export const StyleChangeSchema = StyleChangeInputSchema.extend({

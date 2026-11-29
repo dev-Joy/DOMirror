@@ -5,12 +5,11 @@
 ## 요약
 | 상태 | planned | active | hold | done | **합계** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| 건수 | 1 | 0 | 0 | 15 | **16** |
+| 건수 | 0 | 0 | 0 | 16 | **16** |
 
 ## Planned (미착수)
 | ID | 제목 | 우선순위 | 태스크 | 갱신 |
 | :--- | :--- | :--- | :--- | :--- |
-| [INT-016](planned/INT-016-live-props-inspector/intent.md) | 실시간 중첩 Props 인스펙터 및 런타임 맥락 보강 | P2 | 0/1 | 2026-11-28 |
 
 ## Active (작업 중)
 | ID | 제목 | 우선순위 | 태스크 | 갱신 |
@@ -38,3 +37,4 @@
 | [INT-013](done/INT-013-react-runtime-fallback-prompt-ux/intent.md) | CRA·UI 라이브러리 환경 React 런타임 위치 폴백 및 AI 프롬프트 복사 개선 | 2026-11-28 | 라이브러리 컴포넌트 선택 시 상위 사용자 컴포넌트 런타임 위치 폴백, 플러그인 없는 앱의 CSS 변경 source 런타임 폴백·선택 필드 `precision` MCP 전송, 피커 `html`/`body` 차단·복사 버튼 2개 분리. lint·typecheck·test(36 files/488 passed)·build exit 0, Playwright AC-7~AC-10 Pass, 게이트 필수(하드) 2-pass PASS_WITH_NOTES(커밋 `d808cf7`) ([result.md](done/INT-013-react-runtime-fallback-prompt-ux/result.md)) |
 | [INT-014](done/INT-014-3d-exploded-layer-view/intent.md) | 3D 컴포넌트 레이어 분해도(Exploded 3D Layers) 시각화 및 편집 연동 | 2026-11-28 | `<domirror-panel>` Shadow DOM 순수 CSS 3D 레이어 모달(React Fiber·DOM 폴백 레이어, 회전·줌·깊이·Reset/Refresh), Pick-to-Inspect로 CSS 편집·코멘트·복사·MCP 연동, 외부 의존성 0·`@domirror/shared` 무변경·페이지 DOM 무침습. typecheck·lint·build·test(38 files/510 passed) exit 0, ego-browser Fiber 10개·DOM 폴백 13개 레이어·콘솔 에러 0건, 게이트 필수(하드) 2-pass PASS_WITH_NOTES(커밋 `fd6eb05`) ([result.md](done/INT-014-3d-exploded-layer-view/result.md)) |
 | [INT-015](done/INT-015-interactive-component-tree-subtree/intent.md) | 인터랙티브 컴포넌트 트리·서브트리 집중 및 양방향 선택 | 2026-11-29 | `<domirror-panel>` 내부 `속성`/`트리` 탭 통합(비-React 시 `트리` 탭 비활성화), 순수 TS·`textContent` 전용 React Fiber 트리 탐색·`×N` 배지·검색·서브트리 집중/브레드크럼, 호버 프리뷰·화면↔트리 양방향 선택 및 `EditSession.select` 편집·코멘트·프롬프트·MCP 연동(외부 의존성 0·`panel.ts`/`constants.ts`/`packages/server` 무변경). lint·typecheck·test(40 files/537 passed)·build exit 0, ego-browser AC-1~AC-7 전수 PASS·콘솔 에러 0건, 게이트 필수(하드) 2-pass PASS ([result.md](done/INT-015-interactive-component-tree-subtree/result.md)) |
+| [INT-016](done/INT-016-live-props-inspector/intent.md) | 실시간 중첩 Props 인스펙터 및 런타임 맥락 보강 | 2026-11-29 | 순수 TS·Shadow DOM 실시간 중첩 Props 인스펙터(`props-tree.ts`·`props-inspector.ts`, 깊이·항목·노드 안전 상한·민감 키 마스킹·수동 새로고침·선택적 실시간 토글), AI 프롬프트 자가 점검 유지 및 화이트리스트 `styleProps`(`variant`·`size`·`className`) MCP 선택 필드 연동(외부 의존성 0). `typecheck`·`lint`·`test`(42 files/565 tests)·`build` Exit 0, §A 2-pass `PASS_WITH_NOTES`(AC-6 브라우저 도구 3단계 미가용 비차단 NOTE) |

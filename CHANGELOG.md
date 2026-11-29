@@ -2,6 +2,20 @@
 
 이 파일은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따르며, `z_skill_git_commit`이 `main`/`master` 커밋 시 버전과 함께 자동 갱신합니다.
 
+## [0.1.73] - 2026-11-29
+
+### Added
+
+- `<domirror-panel>` Shadow DOM에 외부 런타임 의존성 없는 실시간 중첩 Props 인스펙터(`props-inspector.ts`)와 안전 직렬화 모듈(`props-tree.ts`) 추가 (깊이·배열·키·총노드·문자열 상한, 순환 참조·getter 예외 격리, 전 깊이 민감 키 getter 미호출 마스킹)
+- 수동 새로고침 및 선택적 실시간(Live, 1000ms) 토글, 펼침 상태(`expandedPaths`) 유지, 변경 키 강조(`.props-changed`), 요소 분리·탭 숨김·패널 종료 시 자동 정리 지원
+- `@domirror/shared` `StyleWhitelistProps` 및 `StyleChange.styleProps?` 선택 필드와 `packages/server` zod 스키마(`StyleWhitelistPropsSchema`)·MCP `list_pending_changes` 스타일 화이트리스트 3키(`variant`·`size`·`className`) 전송 연계 추가
+
+### Changed
+
+- `runtime-inspect.ts`·`runtime-bridge.ts`에서 `propsTree`·`styleProps` 추출·런타임 타입 가드 검증 및 `cancelRuntimeInfoRequest()` 마커 정리 지원
+- `change-log.ts`·`change-sync.ts`에서 `styleProps`를 MCP 전송 시에만 보존하고 `chrome.storage.local` 저장·복원 및 `ScreenComment`에서는 격리하도록 보강
+- `INT-016` intent를 `done`으로 전이하고 `docs/intent/INDEX.md` 갱신
+
 ## [0.1.72] - 2026-11-29
 
 ### Changed

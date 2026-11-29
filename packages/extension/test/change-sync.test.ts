@@ -60,6 +60,17 @@ describe('mergeForSave', () => {
     const out = mergeForSave(stored, log, { dirty: new Set(['b', 'c']), removed: new Set(['gone']) });
     expect(out).toEqual([change('a'), change('b', { after: '99px' }), change('c')]);
   });
+
+  it('저장소 저장 전 styleProps를 명시적으로 제거해 격리한다 (INT-016)', () => {
+    const stored = [change('a')];
+    const log = [
+      change('a', { after: '20px', styleProps: { variant: 'primary', className: 'btn' } }),
+      change('b', { property: 'color', styleProps: { size: 'lg' } }),
+    ];
+    const out = mergeForSave(stored, log, { dirty: new Set(['a', 'b']), removed: new Set() });
+    expect(out).toEqual([change('a', { after: '20px' }), change('b', { property: 'color' })]);
+    for (const entry of out) expect(entry).not.toHaveProperty('styleProps');
+  });
 });
 
 describe('R-3 회귀: 같은 origin 탭 2개', () => {

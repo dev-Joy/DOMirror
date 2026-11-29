@@ -1,12 +1,14 @@
 import { BRIDGE_CHANNEL, BRIDGE_MARKER_ATTR } from '@domirror/shared';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  cancelRuntimeInfoRequest,
   cancelTreeRequests,
   clearComponentTreeCache,
   isBridgeLayersResult,
   isBridgeResult,
   isTreeMarkResult,
   isTreeSnapshotResult,
+  requestRuntimeInfo,
   resolveTreeNodeElement,
   toRuntimeBridgeResult,
   type BridgeResultMessage,
@@ -357,5 +359,55 @@ describe('resolveTreeNodeElement — 취소·타임아웃 구분 및 지연 마�
     const { posted } = setupFakeDom();
     clearComponentTreeCache();
     expect(posted).toEqual([{ channel: BRIDGE_CHANNEL, type: 'tree:clear' }]);
+  });
+
+  it('cancelRuntimeInfoRequest는 진행 중 inspect 요청을 null로 정산하고 마커를 즉시 정리한다 (INT-016)', async () => {
+    const { listeners, attrs, fakeEl } = setupFakeDom();
+    const promise = requestRuntimeInfo(fakeEl as unknown as Element, 500);
+    expect(attrs.has(BRIDGE_MARKER_ATTR)).toBe(true);
+
+    cancelRuntimeInfoRequest();
+    await expect(promise).resolves.toBeNull();
+    expect(attrs.has(BRIDGE_MARKER_ATTR)).toBe(false);
+    expect(listeners.size).toBe(0);
+  });
+});
+
+describe('toRuntimeBridgeResult — propsTree·styleProps 검증 및 정제 (INT-016)', () => {
+  function pick(message: unknown) {
+    expect(isBridgeResult(message, ID)).toBe(true);
+    return toRuntimeBridgeResult(message as BridgeResultMessage);
+  }
+
+  const validTree = {
+    kind: 'object',
+    preview: '{1}',
+    entries: [{ key: 'variant', node: { kind: 'string', preview: '"primary"' } }],
+  };
+
+  it('유효한 propsTree와 styleProps를 보존하고 비화이트리스트 키는 제거한다', () => {
+    const result = pick({
+      ...validResult,
+      props: '{ variant: "primary" }',
+      propsTree: validTree,
+      styleProps: { variant: 'primary', size: 'md', extra: 'drop' },
+    });
+    expect(result.propsTree).toEqual(validTree);
+    expect(result.styleProps).toEqual({ variant: 'primary', size: 'md' });
+  });
+
+  it('형식 위반 propsTree·styleProps는 해당 필드만 안전 폐기하고 info·props·instanceCount를 보존한다', () => {
+    const result = pick({
+      ...validResult,
+      props: '{ variant: "primary" }',
+      instanceCount: { count: 2, capped: false },
+      propsTree: { kind: 'invalid', preview: 'x' },
+      styleProps: { variant: '' },
+    });
+    expect(result).not.toHaveProperty('propsTree');
+    expect(result).not.toHaveProperty('styleProps');
+    expect(result.info).toEqual(validResult.info);
+    expect(result.props).toBe('{ variant: "primary" }');
+    expect(result.instanceCount).toEqual({ count: 2, capped: false });
   });
 });

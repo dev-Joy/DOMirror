@@ -1,10 +1,10 @@
 ---
 id: INT-016
 title: 실시간 중첩 Props 인스펙터 및 런타임 맥락 보강
-status: planned
+status: done
 priority: P2
 created: 2026-11-28
-updated: 2026-11-28
+updated: 2026-11-29
 updated_at: 2026-11-28T16:21:30+09:00
 ---
 
@@ -43,4 +43,9 @@ updated_at: 2026-11-28T16:21:30+09:00
 - [x] 검사한 Props 요약을 기존 AI 프롬프트 자가 점검 및 MCP 변경 payload(`IDEA-20261125-03` 화이트리스트 props 전송 맥락)에 함께 포함할지? → 답변: AI 프롬프트 자가 점검 1줄 + 스타일 화이트리스트 props(`variant`·`size`·`className`) MCP 선택 필드 전송 모두 포함 (2026-11-28)
 
 ## 작업 (Tasks)
-- [ ] T-01 [P2] (착수 시 분해 예정)
+- [x] T-01 [P2] (착수 시 분해 예정)
+
+## 결과 (Outcome)
+- 순수 TypeScript + Shadow DOM 기반 실시간 중첩 Props 인스펙터(`packages/extension/src/props-tree.ts`, `props-inspector.ts`)를 `<domirror-panel>`에 통합하고, 깊이·항목 수·노드 수 안전 상한과 민감 키 마스킹 직렬화(`props-summary.ts`, `runtime-inspect.ts`, `runtime-bridge.ts`), 수동 새로고침 및 선택적 실시간 토글(`panel.ts`, `content.ts`)을 구현했다(외부 런타임 의존성 0).
+- 기존 AI 프롬프트 자가 점검 1줄을 유지하고 스타일 화이트리스트 props(`variant`·`size`·`className`)를 선택 필드 `styleProps`로 MCP 변경 payload(`packages/shared/src/types.ts`, `packages/extension/src/{change-log,change-sync}.ts`, `packages/server/src/{schema,mcp}.ts`)에 하위 호환 연계했다.
+- `typecheck`·`lint`·`test`(42 files, 565 tests)·`build` Exit 0, §A 2-pass 정합성 검증 `PASS_WITH_NOTES`(비차단 NOTE: AC-6 브라우저 도구 3단계 미가용으로 실브라우저 검증 미수행). 완료일 2026-11-29.

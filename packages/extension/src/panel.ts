@@ -32,6 +32,8 @@ export type LocationView =
       runtime?: RuntimeBridgeResult | null;
       /** 요약·마스킹된 props(로컬 전용, INT-012 FR-6). 플러그인 위치가 있어도 채워진다. */
       props?: string;
+      /** 중첩 Props 인스펙터 트리가 표시 중이면 1줄 `props:` 중복 출력을 생략한다(INT-016). */
+      hasPropsTree?: boolean;
       /** 같은 컴포넌트 화면 렌더 수(INT-012 FR-6). 플러그인 위치가 있어도 채워진다. */
       instanceCount?: InstanceCount;
     };
@@ -124,9 +126,9 @@ function runtimeLines(runtime: RuntimeBridgeResult): HTMLParagraphElement[] {
 }
 
 /** props·인스턴스 줄(INT-012 FR-6). 값이 없으면 줄을 만들지 않는다. textContent만 사용(E-13). */
-function contextLines(view: { props?: string; instanceCount?: InstanceCount }): HTMLParagraphElement[] {
+function contextLines(view: { props?: string; hasPropsTree?: boolean; instanceCount?: InstanceCount }): HTMLParagraphElement[] {
   const rows: HTMLParagraphElement[] = [];
-  if (view.props !== undefined) rows.push(line('muted', `props: ${view.props}`));
+  if (view.props !== undefined && !view.hasPropsTree) rows.push(line('muted', `props: ${view.props}`));
   if (view.instanceCount) {
     rows.push(line('muted', `인스턴스: 화면에 ${formatInstanceCount(view.instanceCount)}(같은 컴포넌트, 수정 시 함께 바뀜)`));
   }

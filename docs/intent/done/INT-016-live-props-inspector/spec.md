@@ -1,5 +1,5 @@
 # Spec: 실시간 중첩 Props 인스펙터 및 런타임 맥락 보강
-- Intent: [INT-016](intent.md) | Status: planned | 작성일: 2026-11-28
+- Intent: [INT-016](intent.md) | Status: done | 작성일: 2026-11-28
 - Intent updated_at: 2026-11-28T16:21:30+09:00
 
 ## 1. 개요
