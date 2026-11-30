@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { changeKey, type LocalChange } from '../src/change-log.js';
+import type { LocalContentChange, LocalRemoveContentChange, LocalTextContentChange } from '../src/content-log.js';
 import {
   buildPrompt,
   changesPromptInput,
@@ -554,5 +555,138 @@ describe('buildPrompt — 런타임 절대경로 정규화 (INT-017 AC-6)', () =
     expect(text).not.toContain('/Users');
     expect(text).not.toContain('~/');
     expect(text).not.toContain('file://');
+  });
+});
+
+describe('buildPrompt — 디자인 토큰 표기 및 자가 점검 (INT-018 AC-6·FR-9)', () => {
+  const TOKEN_CHECK = '- [ ] 토큰이 표기된 변경은 리터럴 해석값이 아니라 토큰(`var(--x)`)으로 소스에 반영했다.';
+
+  it('토큰 변경의 새 값에 토큰 이름과 현재 해석값을 표기하고 자가 점검에 토큰 항목을 1회 추가한다', () => {
+    const tokenChange = change({
+      property: 'background-color',
+      before: { authored: '#ffffff', computed: 'rgb(255, 255, 255)' },
+      after: 'var(--color-primary)',
+      token: { name: '--color-primary', value: '#3b82f6' },
+    });
+    const secondTokenChange = change({
+      id: 'id-2',
+      property: 'padding-top',
+      after: 'var(--space-4)',
+      token: { name: '--space-4', value: '16px' },
+    });
+    const text = buildPrompt(changes(tokenChange, secondTokenChange));
+    expect(text).toContain('- 새 값: `var(--color-primary)` (토큰 `--color-primary`, 현재 해석값 `#3b82f6`)');
+    expect(text).toContain('- 새 값: `var(--space-4)` (토큰 `--space-4`, 현재 해석값 `16px`)');
+    expect(count(text, TOKEN_CHECK)).toBe(1);
+    expect(text.indexOf(TOKEN_CHECK)).toBeGreaterThan(text.indexOf('## 자가 점검'));
+    expect(text.indexOf(TOKEN_CHECK)).toBeLessThan(text.indexOf('## 반영 확인'));
+  });
+
+  it('미정의 토큰(빈 해석값)은 현재 해석값 (미정의)로 표기한다 (E-3)', () => {
+    const undefToken = change({
+      property: 'color',
+      after: 'var(--missing, #fff)',
+      token: { name: '--missing', value: '' },
+    });
+    const text = buildPrompt(changes(undefToken));
+    expect(text).toContain('- 새 값: `var(--missing, #fff)` (토큰 `--missing`, 현재 해석값 (미정의))');
+    expect(count(text, TOKEN_CHECK)).toBe(1);
+  });
+
+  it('before.authored가 순수 토큰 참조면 이전 값에 토큰 이름을 함께 표기한다', () => {
+    const authoredToken = change({
+      property: 'color',
+      before: { authored: 'var(--text-muted)', computed: 'rgb(89, 99, 110)' },
+      after: '#111111',
+    });
+    const text = buildPrompt(changes(authoredToken));
+    expect(text).toContain('- 이전 값: `var(--text-muted)` (토큰 `--text-muted`)');
+    expect(text).toContain('- 새 값: `#111111`');
+    expect(text).not.toContain(TOKEN_CHECK);
+  });
+
+  it('토큰 변경이 없으면 푸터에 토큰 자가 점검 항목을 넣지 않는다', () => {
+    const text = buildPrompt(changes(change()));
+    expect(text).not.toContain(TOKEN_CHECK);
+  });
+});
+
+describe('buildPrompt — 텍스트·요소 삭제 변경 (INT-019 AC-11·FR-13)', () => {
+  const SOURCE_NOTE = '텍스트는 props·i18n 리소스·상수에서 올 수 있으므로 출처를 확인해 반영해 주세요.';
+
+  const textChange: LocalTextContentChange = {
+    id: 'cnt-1',
+    kind: 'text',
+    source: SOURCE,
+    selectorHint: 'h1.title',
+    before: '기존 제목',
+    after: '새 제목',
+    diff: [
+      { op: 'delete', text: '기존' },
+      { op: 'insert', text: '새' },
+      { op: 'equal', text: ' 제목' },
+    ],
+    pageUrl: PAGE,
+    createdAt: '2026-11-30T00:00:00.000Z',
+    stale: false,
+  };
+
+  const removeChange: LocalRemoveContentChange = {
+    id: 'cnt-2',
+    kind: 'remove',
+    source: null,
+    selectorHint: 'div.banner',
+    tag: 'div',
+    textPreview: '프로모션 배너',
+    pageUrl: PAGE,
+    createdAt: '2026-11-30T00:00:01.000Z',
+    stale: false,
+  };
+
+  it('contentChanges가 0건(미전달·빈 배열)이면 현행 출력과 바이트 단위로 동일하다', () => {
+    const baseline = buildPrompt(changes(change()));
+    expect(buildPrompt({ kind: 'changes', changes: [change()], contentChanges: [] })).toBe(baseline);
+    const input = changesPromptInput([change()], new Map(), []);
+    expect(input).not.toBeNull();
+    expect(buildPrompt(input!)).toBe(baseline);
+    expect(baseline).not.toContain('## 텍스트·요소 삭제 변경');
+    expect(baseline).not.toContain(SOURCE_NOTE);
+  });
+
+  it('CSS + 텍스트·삭제 변경이 함께 있으면 ## 텍스트·요소 삭제 변경 절과 출처 확인 안내 1줄을 덧붙인다', () => {
+    const contentLog: LocalContentChange[] = [textChange, removeChange];
+    const input = changesPromptInput([change()], new Map(), contentLog);
+    expect(input).not.toBeNull();
+    const text = buildPrompt(input!);
+
+    expect(count(text, '## 텍스트·요소 삭제 변경')).toBe(1);
+    expect(count(text, SOURCE_NOTE)).toBe(1);
+    expect(text).toContain('### 1. 텍스트 변경');
+    expect(text).toContain('- 위치: `src/App.tsx:12:5`');
+    expect(text).toContain('- 이전 텍스트: `기존 제목`');
+    expect(text).toContain('- 새 텍스트: `새 제목`');
+    expect(text).toContain('### 2. 요소 삭제');
+    expect(text).toContain('- 위치: (위치 없음)');
+    expect(text).toContain('- 삭제 대상: <div> "프로모션 배너"');
+    expect(text).toContain('위 3개 항목');
+    expect(copyStatusText(input!)).toBe('프롬프트를 복사했습니다: 변경 3건(위치 미확인 1건)');
+  });
+
+  it('CSS 항목이 0건이고 contentChanges만 있어도 프롬프트가 정상 생성된다', () => {
+    const input = changesPromptInput([], new Map(), [textChange]);
+    expect(input).not.toBeNull();
+    const text = buildPrompt(input!);
+
+    expect(text).toContain('## 텍스트·요소 삭제 변경');
+    expect(text).toContain(SOURCE_NOTE);
+    expect(text).toContain(`- 페이지: ${PAGE}`);
+    expect(text).toContain('- 이전 텍스트: `기존 제목`');
+    expect(text).toContain('- 새 텍스트: `새 제목`');
+    expect(text).toContain('## 자가 점검');
+    expect(copyStatusText(input!)).toBe('프롬프트를 복사했습니다: 변경 1건(위치 미확인 0건)');
+  });
+
+  it('CSS·콘텐츠 모두 0건이면 changesPromptInput이 null을 반환한다', () => {
+    expect(changesPromptInput([], new Map(), [])).toBeNull();
   });
 });

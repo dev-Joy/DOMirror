@@ -1,14 +1,30 @@
 import {
   DEFAULT_PORT,
   formatSourceLocation,
+  type ContentChangeInput,
   type ContentToWorkerCommentsMessage,
   type ContentToWorkerMessage,
   type ScreenCommentInput,
+  type SendChangesResult,
   type SendResult,
   type StyleChangeInput,
 } from '@domirror/shared';
 import { changeKey, diffLog, mergeLoaded, restoreStale, type LocalChange } from './change-log.js';
 import { ChangeSync, type LogDiff } from './change-sync.js';
+import {
+  diffContentLog,
+  mergeLoadedContent,
+  restoreStaleContent,
+  type LocalContentChange,
+  type LocalRemoveContentChange,
+  type LocalTextContentChange,
+} from './content-log.js';
+import {
+  ContentEditTracker,
+  inspectTextEditability,
+  previewTextOf,
+  type ContentElement,
+} from './content-preview.js';
 import {
   addComment,
   beginCommentSend,
@@ -29,7 +45,8 @@ import {
   type CommentListItem,
   type CommentPins,
 } from './comment-ui.js';
-import { readBefore } from './css-read.js';
+import { readAuthoredMap, readBefore } from './css-read.js';
+import { collectTokenNames, parseTokenRef, resolveTokens, TOKEN_VALUE_MAX } from './css-tokens.js';
 import { EditTracker } from './edit-tracker.js';
 import { createExplodedView, EXPLODED_VIEW_CSS, type ExplodedView } from './exploded-view.js';
 import { collectDomFallbackLayers } from './layer-collect.js';
@@ -77,10 +94,22 @@ import {
   type RuntimeExtras,
 } from './runtime-bridge.js';
 import { countSameSource, locate, locateComponent, selectorHint } from './source-locator.js';
-import { normalizeRoot } from './source-path.js';
-import { loadComments, loadEntries, loadPort, loadRoot, saveComments, saveEntries, savePort, saveRoot } from './storage.js';
+import { normalizeRoot, toProjectPath } from './source-path.js';
+import {
+  loadComments,
+  loadContentEntries,
+  loadEntries,
+  loadPort,
+  loadRoot,
+  saveComments,
+  saveContentEntries,
+  saveEntries,
+  savePort,
+  saveRoot,
+} from './storage.js';
 import { createTreeView, TREE_CSS, type TreeView } from './tree-ui.js';
 import { summarize, type ReadComputed, type VerifyItem } from './verify.js';
+import { wordDiff } from './word-diff.js';
 
 // 진입점: 아이콘 클릭으로 주입되면 즉시 활성화되고, 이후 'domirror:toggle' 메시지로 켜고 끈다.
 // 비활성화 시 이 스크립트가 만든 DOM(Shadow 호스트 1개)을 모두 제거하고 편집한 인라인 스타일을 원복한다(NFR-3).
@@ -89,6 +118,8 @@ import { summarize, type ReadComputed, type VerifyItem } from './verify.js';
 const HOST_TAG = 'domirror-panel';
 /** 같은 문서에 다시 주입될 때(연속 클릭·익스텐션 재로드) 이전 인스턴스를 정리하기 위한 전역 키. */
 const INSTANCE_KEY = '__domirrorDispose';
+/** 토큰 배지 표시 대상(select 제외) 속성 목록(INT-018 FR-3·FR-5). */
+const NON_SELECT_PROPERTIES = EDITABLE_PROPERTIES.filter((p) => !p.options).map((p) => p.name);
 
 const PANEL_CSS = `
 :host {
@@ -209,9 +240,9 @@ interface Panel {
 
 interface SendHandlers {
   /** 전송할 변경 목록 스냅샷과 위치가 없어 제외된 건수. 1건 이상이면 응답 처리까지 편집·되돌리기를 잠근다. */
-  collect(): { changes: StyleChangeInput[]; excluded: number };
-  /** 전송 성공 시 보낸 항목을 내역에서 뺀다(FR-9·E-4). */
-  onSent(changes: StyleChangeInput[]): void;
+  collect(): { changes: StyleChangeInput[]; contentChanges: ContentChangeInput[]; excluded: number };
+  /** 전송 성공 시 보낸 항목을 내역에서 뺀다(FR-9·E-4·INT-019 E-6). */
+  onSent(changes: StyleChangeInput[], contentChanges: ContentChangeInput[]): void;
   /** 응답 처리 끝(성공·실패·예외 공통): 잠금을 풀고 편집 필드·변경 목록을 다시 그린다. */
   onSendEnd(): void;
   /** 반영 확인(FR-3·FR-4). 전송 중이면 null(잠금, E-1)이고 상태 변경이 없다. */
@@ -443,25 +474,52 @@ function createPanel(handlers: SendHandlers): Panel {
       setStatus('error', '포트는 1~65535 사이의 정수여야 합니다');
       return;
     }
-    const { changes, excluded } = handlers.collect();
+    const { changes, contentChanges, excluded } = handlers.collect();
     const excludedNote = excluded > 0 ? ` (소스 위치 없는 ${excluded}건 제외)` : '';
-    if (changes.length === 0) {
+    if (changes.length === 0 && contentChanges.length === 0) {
       setStatus('info', `보낼 변경 내역이 없습니다${excludedNote}`);
       return;
     }
-    const message: ContentToWorkerMessage = { type: 'domirror:send', port, changes };
+    const message: ContentToWorkerMessage = {
+      type: 'domirror:send',
+      port,
+      changes,
+      ...(contentChanges.length > 0 ? { contentChanges } : {}),
+    };
     sendButton.disabled = true;
     setStatus('info', `전송 중… (127.0.0.1:${port}) · 응답이 올 때까지 편집·되돌리기를 잠급니다`);
     try {
-      const result = (await chrome.runtime.sendMessage(message)) as SendResult | undefined;
+      const result = (await chrome.runtime.sendMessage(message)) as SendChangesResult | undefined;
       if (!result) {
         setStatus('error', '전송 실패: 익스텐션 응답이 없습니다');
-      } else if (result.ok) {
-        if (!disposed) handlers.onSent(changes);
-        setStatus('ok', `전송 완료: ${result.accepted}건${excludedNote}`);
       } else {
-        // 실패 시 변경 내역은 그대로 둔다(E-4).
-        setStatus('error', `전송 실패 (포트 ${port}): ${result.error}`);
+        const styleSent = changes.length > 0 && result.ok ? changes : [];
+        const contentRes = result.content;
+        const contentSent = contentChanges.length > 0 && contentRes?.ok === true ? contentChanges : [];
+        if (!disposed && (styleSent.length > 0 || contentSent.length > 0)) {
+          handlers.onSent(styleSent, contentSent);
+        }
+
+        const styleFailed = changes.length > 0 && !result.ok;
+        const contentFailed = contentChanges.length > 0 && (!contentRes || !contentRes.ok);
+        const contentError = contentRes && !contentRes.ok ? contentRes.error : '익스텐션 응답이 없습니다';
+
+        if (!styleFailed && !contentFailed) {
+          const accepted = (result.ok ? result.accepted : 0) + (contentRes?.ok ? contentRes.accepted : 0);
+          setStatus('ok', `전송 완료: ${accepted}건${excludedNote}`);
+        } else if (!styleFailed && contentFailed) {
+          const styleAccepted = result.ok ? result.accepted : 0;
+          const prefix = changes.length > 0 ? `스타일 ${styleAccepted}건 전송 완료 · ` : '';
+          setStatus('error', `${prefix}텍스트·삭제 변경 전송 실패: ${contentError}`);
+        } else if (styleFailed && !contentFailed) {
+          const styleError = !result.ok ? result.error : '알 수 없는 오류';
+          const contentAccepted = contentRes?.ok ? contentRes.accepted : 0;
+          const suffix = contentChanges.length > 0 ? ` (텍스트·삭제 ${contentAccepted}건 전송 완료)` : '';
+          setStatus('error', `전송 실패 (포트 ${port}): ${styleError}${suffix}`);
+        } else {
+          const styleError = !result.ok ? result.error : '알 수 없는 오류';
+          setStatus('error', `전송 실패 (포트 ${port}): ${styleError} · 텍스트·삭제 변경 전송 실패: ${contentError}`);
+        }
       }
     } catch (error) {
       // 익스텐션 재로드 후 남은 스크립트 등(Extension context invalidated).
@@ -645,8 +703,11 @@ class EditSession {
   readonly #highlight: SelectionHighlight;
   /** 적용 이력·전송 중 잠금과 내역 조정(FR-6~9). */
   readonly #tracker = new EditTracker();
+  /** 텍스트·요소 삭제 미리보기·전송 중 잠금과 내역 조정(INT-019). */
+  readonly #contentTracker = new ContentEditTracker();
   readonly #origin = location.origin;
   readonly #sync: ChangeSync;
+  readonly #contentSync: ChangeSync<LocalContentChange>;
   /** 편집한 요소가 HMR 등으로 교체되는지 감시한다(E-6). 패널 Shadow 내부는 관찰되지 않는다. */
   readonly #observer = new MutationObserver(() => this.#checkDetached());
   /** 코멘트 입력 폼(1회 마운트, FR-1). */
@@ -672,6 +733,7 @@ class EditSession {
   /** 런타임 정보를 기다리는 동안 중복 제출을 막는다. */
   #submittingComment = false;
   #log: LocalChange[] = [];
+  #contentLog: LocalContentChange[] = [];
   /** 마지막 반영 확인 결과. 다음 반영 확인·전송·끄기 때까지 유지한다(FR-5). */
   #verify: VerifyItem[] = [];
   readonly #onRuntimeSynced?: (el: Element) => void;
@@ -707,6 +769,10 @@ class EditSession {
     this.#sync = new ChangeSync(
       { load: () => loadEntries<unknown>(origin), save: (entries) => saveEntries(origin, entries) },
       () => this.#log,
+    );
+    this.#contentSync = new ChangeSync<LocalContentChange>(
+      { load: () => loadContentEntries<unknown>(origin), save: (entries) => saveContentEntries(origin, entries) },
+      () => this.#contentLog,
     );
     this.#observer.observe(document.documentElement, { childList: true, subtree: true });
     this.#renderChanges();
@@ -760,6 +826,17 @@ class EditSession {
         this.#setLog(log, { dirty, removed });
       })
       .catch((error: unknown) => this.#panel.setStatus('error', `변경 내역을 불러오지 못했습니다: ${errorMessage(error)}`));
+
+    this.#rootReady
+      .then((root) => loadContentEntries<unknown>(origin).then((entries) => ({ entries, root })))
+      .then(({ entries, root }) => {
+        if (this.#disposed) return;
+        const { log, dirty, removed } = mergeLoadedContent(restoreStaleContent(entries, root), this.#contentLog);
+        this.#setContentLog(log, { dirty, removed });
+      })
+      .catch((error: unknown) =>
+        this.#panel.setStatus('error', `텍스트·삭제 변경 내역을 불러오지 못했습니다: ${errorMessage(error)}`),
+      );
   }
 
   onRootChange(raw: string): void {
@@ -915,11 +992,35 @@ class EditSession {
     return runtimeSourceRefOf(this.#runtimeEl === this.#selected ? this.#runtime : null) !== null;
   }
 
-  collect(): { changes: StyleChangeInput[]; excluded: number } {
+  get #isSending(): boolean {
+    return this.#tracker.sending || this.#contentTracker.sending;
+  }
+
+  /** 선택 요소의 소스 위치·런타임 컴포넌트·폴백 출처를 공통 해석한다(FR-14·NFR-6). */
+  #resolveChangeSource(el: Element): {
+    source: StyleChangeInput['source'] | null;
+    component: RuntimeBridgeResult['info'];
+    fallbackFrom?: string;
+  } {
+    const located = locate(el);
+    const component = this.#runtimeInfo(el);
+    // 플러그인 위치가 없으면 이미 받은 런타임 위치로 채운다(대기 없음, INT-013 FR-5). 결과 미도착이면 null(현행).
+    const runtime = located === null && this.#runtimeEl === el ? this.#runtime : null;
+    const rawSource = located
+      ? { ...located.location, inherited: located.inherited, protected: located.protected }
+      : runtimeChangeSource(runtime);
+    const source = rawSource ? { ...rawSource, file: toProjectPath(rawSource.file, this.#root) } : null;
+    const fallbackFrom = component && runtime?.fallbackFrom ? runtime.fallbackFrom : undefined;
+    return { source, component, ...(fallbackFrom ? { fallbackFrom } : {}) };
+  }
+
+  collect(): { changes: StyleChangeInput[]; contentChanges: ContentChangeInput[]; excluded: number } {
     const changes = this.#tracker.beginSend(this.#log);
+    const contentChanges = this.#contentTracker.beginSend(this.#contentLog);
     // 보낼 항목이 있으면 tracker가 잠근다. 편집 필드·되돌리기 버튼을 비활성 상태로 다시 그린다.
-    if (this.#tracker.sending) this.#renderControls();
-    return { changes, excluded: this.#log.length - changes.length };
+    if (this.#isSending) this.#renderControls();
+    const excluded = this.#log.length - changes.length + (this.#contentLog.length - contentChanges.length);
+    return { changes, contentChanges, excluded };
   }
 
   /**
@@ -947,21 +1048,26 @@ class EditSession {
 
   /** 변경 내역 복사 입력(FR-2·INT-013 FR-12). 내역 전체(위치 없는 항목 포함)이고, 내역이 없으면 null이다. */
   changesPromptInput(): PromptInput | null {
-    return changesPromptInput(this.#log, this.#changeProps);
+    return changesPromptInput(this.#log, this.#changeProps, this.#contentLog);
   }
 
   /** 복사 버튼 활성 조건(INT-013 FR-12). */
   copyState(): { selection: boolean; changes: boolean } {
-    return { selection: this.#selected !== null, changes: this.#log.length > 0 };
+    return { selection: this.#selected !== null, changes: this.#log.length > 0 || this.#contentLog.length > 0 };
   }
 
   /** 전송 성공 정산: 보낸 항목을 내역에서 뺀다. 잠금은 onSendEnd가 푼다. */
-  onSent(sent: StyleChangeInput[]): void {
-    // 새로 보낸 항목이 있으면 이전 반영 확인 결과는 의미가 없다(FR-5).
-    this.#verify = [];
-    this.#setLog(this.#tracker.endSend(this.#log, sent));
-    this.#renderVerify();
-    this.#panel.refreshVerify();
+  onSent(sent: StyleChangeInput[], sentContent: ContentChangeInput[] = []): void {
+    if (sent.length > 0) {
+      // 새로 보낸 항목이 있으면 이전 반영 확인 결과는 의미가 없다(FR-5).
+      this.#verify = [];
+      this.#setLog(this.#tracker.endSend(this.#log, sent));
+      this.#renderVerify();
+      this.#panel.refreshVerify();
+    }
+    if (sentContent.length > 0) {
+      this.#setContentLog(this.#contentTracker.endSend(this.#contentLog, sentContent));
+    }
   }
 
   /** 반영 확인(FR-3·FR-4). 전송 중이면 null이고 상태를 바꾸지 않는다(E-1). */
@@ -976,12 +1082,13 @@ class EditSession {
 
   /** 반영 확인 버튼 활성 조건: 전송 기록 1건 이상 && 전송 중 아님(FR-2). */
   canVerify(): boolean {
-    return this.#tracker.sentCount > 0 && !this.#tracker.sending;
+    return this.#tracker.sentCount > 0 && !this.#isSending;
   }
 
   /** 응답 처리 끝: 잠금을 풀고 다시 그린다. */
   onSendEnd(): void {
     this.#tracker.finishSend();
+    this.#contentTracker.finishSend();
     if (this.#disposed) return;
     this.#renderControls();
   }
@@ -1011,11 +1118,13 @@ class EditSession {
     this.#commentAnchors.clear();
     this.#verify = [];
     // 페이지 표시는 원복하고 내역은 저장소에 남긴다(NFR-3·E-6). 전송 기록도 함께 비운다(FR-6).
+    // E-7: 삭제 숨김을 먼저 원복한 뒤 CSS 인라인을 원복해야 원본 display가 보장된다.
+    this.#contentTracker.restoreAll();
     this.#tracker.restoreAll();
   }
 
   #edit(property: string, raw: string): void {
-    if (this.#tracker.sending) {
+    if (this.#isSending) {
       this.#panel.setStatus('error', '전송 중에는 편집할 수 없습니다. 응답 후 다시 입력하세요.');
       this.#renderEditor();
       return;
@@ -1036,31 +1145,43 @@ class EditSession {
       this.#renderEditor();
       return;
     }
-    const located = locate(el);
-    const component = this.#runtimeInfo(el);
+    const tokenName = parseTokenRef(value);
+    const token =
+      tokenName !== null
+        ? { name: tokenName, value: getComputedStyle(el).getPropertyValue(tokenName).trim().slice(0, TOKEN_VALUE_MAX) }
+        : undefined;
+    const { source, component, fallbackFrom } = this.#resolveChangeSource(el);
     const extras = this.#runtimeExtras(el);
     const styleProps = this.#runtimeEl === el ? this.#runtime?.styleProps : undefined;
-    // 플러그인 위치가 없으면 이미 받은 런타임 위치로 채운다(대기 없음, INT-013 FR-5). 결과 미도착이면 null(현행).
-    const runtime = located === null && this.#runtimeEl === el ? this.#runtime : null;
-    const change: LocalChange = {
-      id: newId(),
-      source: located ? { ...located.location, inherited: located.inherited, protected: located.protected } : runtimeChangeSource(runtime),
-      /** 프롬프트에만 쓰는 로컬 전용 값이다(전송 시 `sendable`이 뺀다, FR-10·NFR-2). */
-      ...(component ? { component } : {}),
-      ...(component && runtime?.fallbackFrom ? { fallbackFrom: runtime.fallbackFrom } : {}),
-      ...(extras.instanceCount ? { instanceCount: extras.instanceCount } : {}),
-      ...(styleProps ? { styleProps } : {}),
-      selectorHint: selectorHint(el),
-      property,
-      // 적용 전에 읽는다(이 요소의 원래 값 판정에도 쓴다). 같은 key의 연속 편집이면 recordChange가 최초 값을 유지한다.
-      before: readBefore(el, property),
-      after: value,
-      pageUrl: location.href,
-      createdAt: new Date().toISOString(),
-      stale: false,
-    };
-    // 요소가 자기 원래 값으로 돌아오면 그 요소만 원복하고, 모든 요소가 원래 값이면 항목을 지운다(D-2).
-    const next = this.#tracker.edit(this.#log, el, change);
+    // E-7: 삭제 숨김(`display: none !important`)이 적용된 요소의 display 편집 시
+    // readBefore·AppliedStyles가 실제 원본을 기록하도록 일시 해제한 뒤 편집 직후 숨김을 재적용한다.
+    const suspendedRemove = property === 'display' && this.#contentTracker.suspendRemove(el as ContentElement);
+    let change: LocalChange;
+    let next: LocalChange[];
+    try {
+      change = {
+        id: newId(),
+        source,
+        /** 프롬프트에만 쓰는 로컬 전용 값이다(전송 시 `sendable`이 뺀다, FR-10·NFR-2). */
+        ...(component ? { component } : {}),
+        ...(fallbackFrom ? { fallbackFrom } : {}),
+        ...(extras.instanceCount ? { instanceCount: extras.instanceCount } : {}),
+        ...(styleProps ? { styleProps } : {}),
+        ...(token ? { token } : {}),
+        selectorHint: selectorHint(el),
+        property,
+        // 적용 전에 읽는다(이 요소의 원래 값 판정에도 쓴다). 같은 key의 연속 편집이면 recordChange가 최초 값을 유지한다.
+        before: readBefore(el, property),
+        after: value,
+        pageUrl: location.href,
+        createdAt: new Date().toISOString(),
+        stale: false,
+      };
+      // 요소가 자기 원래 값으로 돌아오면 그 요소만 원복하고, 모든 요소가 원래 값이면 항목을 지운다(D-2).
+      next = this.#tracker.edit(this.#log, el, change);
+    } finally {
+      if (suspendedRemove) this.#contentTracker.reapplyRemove(el as ContentElement);
+    }
     this.#panel.setStatus('info', `${property}: ${value} 적용`);
     if (extras.props !== undefined) this.#changeProps.set(changeKey(change), extras.props);
     this.#setLog(next);
@@ -1068,32 +1189,124 @@ class EditSession {
     if (property === 'display') this.#renderEditor();
   }
 
+  /** 텍스트 직접 편집(input 이벤트마다 호출, 포커스·커서 유지를 위해 #renderEditor를 호출하지 않는다). */
+  #editText(value: string): void {
+    if (this.#isSending) {
+      this.#panel.setStatus('error', '전송 중에는 편집할 수 없습니다. 응답 후 다시 입력하세요.');
+      this.#renderEditor();
+      return;
+    }
+    const el = this.#selected;
+    if (!el) return;
+    if (!el.isConnected) {
+      this.#panel.setStatus('error', '선택한 요소가 페이지에서 사라졌습니다. 다시 선택하세요.');
+      return;
+    }
+    if (!isStyled(el)) {
+      this.#panel.setStatus('error', '이 요소는 텍스트를 편집할 수 없습니다.');
+      return;
+    }
+    const { source, component, fallbackFrom } = this.#resolveChangeSource(el);
+    const before = el.textContent ?? '';
+    const change: LocalTextContentChange = {
+      id: newId(),
+      kind: 'text',
+      source,
+      ...(component ? { component } : {}),
+      ...(fallbackFrom ? { fallbackFrom } : {}),
+      selectorHint: selectorHint(el),
+      before,
+      after: value,
+      diff: wordDiff(before, value),
+      pageUrl: location.href,
+      createdAt: new Date().toISOString(),
+      stale: false,
+    };
+    const next = this.#contentTracker.editText(this.#contentLog, el as ContentElement, change);
+    this.#setContentLog(next);
+  }
+
+  /** 선택 요소 삭제(숨김 미리보기, INT-019 FR-4·E-8). */
+  #removeElement(): void {
+    if (this.#isSending) {
+      this.#panel.setStatus('error', '전송 중에는 삭제할 수 없습니다. 응답 후 다시 시도하세요.');
+      return;
+    }
+    const el = this.#selected;
+    if (!el) return;
+    if (!el.isConnected) {
+      this.#panel.setStatus('error', '선택한 요소가 페이지에서 사라졌습니다. 다시 선택하세요.');
+      return;
+    }
+    if (!isStyled(el)) {
+      this.#panel.setStatus('error', '이 요소는 삭제 미리보기를 적용할 수 없습니다.');
+      return;
+    }
+    if (this.#contentTracker.isRemoved(el as ContentElement)) return;
+    const { source, component, fallbackFrom } = this.#resolveChangeSource(el);
+    const change: LocalRemoveContentChange = {
+      id: newId(),
+      kind: 'remove',
+      source,
+      ...(component ? { component } : {}),
+      ...(fallbackFrom ? { fallbackFrom } : {}),
+      selectorHint: selectorHint(el),
+      tag: el.tagName.toLowerCase(),
+      textPreview: previewTextOf(el as ContentElement),
+      pageUrl: location.href,
+      createdAt: new Date().toISOString(),
+      stale: false,
+    };
+    const next = this.#contentTracker.removeElement(this.#contentLog, el as ContentElement, change);
+    this.#panel.setStatus('info', `요소 삭제 미리보기 적용: <${change.tag}>`);
+    this.#setContentLog(next);
+    this.#renderEditor();
+  }
+
   #revert(id: string): void {
-    if (this.#tracker.sending) {
+    if (this.#isSending) {
       this.#panel.setStatus('error', '전송 중에는 되돌릴 수 없습니다. 응답 후 다시 시도하세요.');
       return;
     }
+    const target = this.#log.find((c) => c.id === id);
     const next = this.#tracker.revert(this.#log, id);
     if (next === this.#log) return;
+    // E-7: display CSS 변경 되돌리기 후 삭제 추적 중인 모든 요소의 숨김을 다시 적용한다.
+    if (target?.property === 'display') this.#contentTracker.reapplyAllRemoved();
     this.#setLog(next);
+    this.#renderEditor();
+  }
+
+  #revertContent(id: string): void {
+    if (this.#isSending) {
+      this.#panel.setStatus('error', '전송 중에는 되돌릴 수 없습니다. 응답 후 다시 시도하세요.');
+      return;
+    }
+    const next = this.#contentTracker.revert(this.#contentLog, id);
+    if (next === this.#contentLog) return;
+    this.#setContentLog(next);
     this.#renderEditor();
   }
 
   #revertAll(): void {
-    if (this.#tracker.sending) {
+    if (this.#isSending) {
       this.#panel.setStatus('error', '전송 중에는 되돌릴 수 없습니다. 응답 후 다시 시도하세요.');
       return;
     }
+    // E-7: 삭제 숨김을 먼저 원복한 뒤 CSS 인라인을 원복해야 원본 display가 보장된다.
+    this.#setContentLog(this.#contentTracker.revertAll(this.#contentLog));
     this.#setLog(this.#tracker.revertAll(this.#log));
     this.#renderEditor();
   }
 
-  /** 편집한 요소가 문서에서 분리되면 해당 항목을 stale로 표시한다(E-6·HMR). */
+  /** 편집한 요소가 문서에서 분리되면 해당 항목을 stale로 표시한다(E-6·HMR·INT-019 E-4). */
   #checkDetached(): void {
     if (this.#disposed) return;
     const next = this.#tracker.pruneDetached(this.#log);
-    if (next === this.#log) return;
-    this.#setLog(next);
+    const nextContent = this.#contentTracker.pruneDetached(this.#contentLog);
+    if (next === this.#log && nextContent === this.#contentLog) return;
+    if (next !== this.#log) this.#setLog(next);
+    if (nextContent !== this.#contentLog) this.#setContentLog(nextContent);
     this.#panel.setStatus('info', '편집한 요소가 페이지에서 교체되었습니다(새로고침·HMR). 변경 내역은 유지되지만 페이지 표시가 사라졌을 수 있습니다.');
   }
 
@@ -1103,6 +1316,15 @@ class EditSession {
     this.#panel.refreshCopy();
     this.#sync.save(diff).catch((error: unknown) =>
       this.#panel.setStatus('error', `변경 내역을 저장하지 못했습니다: ${errorMessage(error)}`),
+    );
+  }
+
+  #setContentLog(next: LocalContentChange[], diff: LogDiff = diffContentLog(this.#contentLog, next)): void {
+    this.#contentLog = next;
+    this.#renderChanges();
+    this.#panel.refreshCopy();
+    this.#contentSync.save(diff).catch((error: unknown) =>
+      this.#panel.setStatus('error', `텍스트·삭제 변경 내역을 저장하지 못했습니다: ${errorMessage(error)}`),
     );
   }
 
@@ -1116,19 +1338,49 @@ class EditSession {
   #renderEditor(): void {
     const el = this.#selected;
     let values: Record<string, string> | null = null;
-    if (el?.isConnected && isStyled(el)) {
-      const cs = getComputedStyle(el);
+    let authored: Record<string, string | null> | undefined;
+    const styled = el?.isConnected && isStyled(el) ? el : null;
+    if (styled) {
+      const cs = getComputedStyle(styled);
       values = Object.fromEntries(EDITABLE_PROPERTIES.map(({ name }) => [name, cs.getPropertyValue(name)]));
+      authored = readAuthoredMap(styled, NON_SELECT_PROPERTIES);
     }
-    renderEditor(this.#panel.editorSlot, values, { onEdit: (property, value) => this.#edit(property, value) }, this.#tracker.sending);
+    const loadTokens = styled
+      ? () => {
+          const { names, capped } = collectTokenNames([...document.styleSheets, ...document.adoptedStyleSheets]);
+          return { tokens: resolveTokens(styled, names), capped };
+        }
+      : undefined;
+    const content = styled
+      ? {
+          text: inspectTextEditability(styled as ContentElement),
+          removed: this.#contentTracker.isRemoved(styled as ContentElement),
+        }
+      : undefined;
+    renderEditor(
+      this.#panel.editorSlot,
+      values,
+      {
+        onEdit: (property, value) => this.#edit(property, value),
+        onEditText: (value) => this.#editText(value),
+        onRemove: () => this.#removeElement(),
+      },
+      this.#isSending,
+      { authored, loadTokens, content },
+    );
   }
 
   #renderChanges(): void {
     renderChanges(
       this.#panel.changesSlot,
       this.#log,
-      { onRevert: (id) => this.#revert(id), onRevertAll: () => this.#revertAll() },
-      this.#tracker.sending,
+      {
+        onRevert: (id) => this.#revert(id),
+        onRevertAll: () => this.#revertAll(),
+        onRevertContent: (id) => this.#revertContent(id),
+      },
+      this.#isSending,
+      this.#contentLog,
     );
   }
 
@@ -1308,7 +1560,7 @@ function activate(): void {
   // 패널의 전송 버튼은 세션이 만들어진 뒤에만 눌릴 수 있다(같은 동기 구간에서 생성).
   const currentPanel = createPanel({
     collect: () => current.collect(),
-    onSent: (changes) => current.onSent(changes),
+    onSent: (changes, contentChanges) => current.onSent(changes, contentChanges),
     onSendEnd: () => current.onSendEnd(),
     verifySent: (read) => current.verifySent(read),
     canVerify: () => current.canVerify(),

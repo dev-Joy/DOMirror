@@ -45,4 +45,15 @@ describe('isSendMessage', () => {
   it('domirror:send-comments 메시지는 거부한다(상호배타)', () => {
     expect(isSendMessage(commentsMessage)).toBe(false);
   });
+
+  it('contentChanges가 생략되거나 배열이면 통과시킨다 (INT-019 AC-7·E-12)', () => {
+    expect(isSendMessage({ type: 'domirror:send', port: 47321, changes: [] })).toBe(true);
+    expect(isSendMessage({ type: 'domirror:send', port: 47321, changes: [], contentChanges: [] })).toBe(true);
+  });
+
+  it('contentChanges가 배열이 아니면 거부한다 (INT-019 E-12)', () => {
+    expect(isSendMessage({ type: 'domirror:send', port: 47321, changes: [], contentChanges: null })).toBe(false);
+    expect(isSendMessage({ type: 'domirror:send', port: 47321, changes: [], contentChanges: {} })).toBe(false);
+    expect(isSendMessage({ type: 'domirror:send', port: 47321, changes: [], contentChanges: 'bad' })).toBe(false);
+  });
 });

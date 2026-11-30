@@ -1,10 +1,10 @@
 ---
 id: INT-018
 title: 디자인 토큰(CSS 변수) 인식과 토큰 기반 CSS 편집·전달
-status: planned
+status: done
 priority: P2
 created: 2026-11-29
-updated: 2026-11-29
+updated: 2026-11-30
 updated_at: 2026-11-29T23:11:40+09:00
 ---
 
@@ -45,4 +45,11 @@ updated_at: 2026-11-29T23:11:40+09:00
 - [x] 토큰 후보를 어떻게 좁힐까? ① 속성 종류별 휴리스틱(색 속성엔 색 값 토큰만, 간격엔 길이 토큰만) ② 전체 토큰 검색 목록 ③ ①을 기본으로 하고 검색 허용. 권장안: ③ → 답변: ③ 속성 종류별 필터를 기본으로 보여 주고 전체 토큰 검색 허용 (2026-11-29)
 
 ## 작업 (Tasks)
-- [ ] T-01 [P2] (착수 시 분해 예정)
+- [x] T-01 [P2] 순수 함수(parseTokenRef·분류·tokenKindsFor·상수) 및 css-tokens.test.ts (Step 1)
+- [x] T-02 [P2] 토큰 수집(collectTokenNames)·해석(resolveTokens) 및 AC-3 단위 테스트 (Step 2) (depends: T-01)
+- [x] T-03 [P2] 공유 타입 StyleChange.token·서버 zod 스키마·MCP 설명 및 AC-7 테스트 (Step 3)
+- [x] T-04 [P2] #edit 토큰 기록·recordChange/sendable/restoreStale 갱신 및 AC-4·AC-5 테스트 (Step 4) (depends: T-01, T-03)
+- [x] T-05 [P2] 패널 편집기 ◆ 토큰 선택·검색 UI 및 기존 값 토큰 배지 (content.ts·panel.ts) (Step 5) (depends: T-02, T-04)
+- [x] T-06 [P2] AI 프롬프트 새 값/이전 값 토큰 표기 및 푸터 지침 (prompt.ts) 및 AC-6 테스트 (Step 6) (depends: T-03)
+- [x] T-07 [P2] README.md MCP 도구 표·사용법·알려진 한계 갱신 (Step 7)
+- [x] T-08 [P2] 전체 검증(lint·typecheck·test·build) 및 브라우저 AC-8·AC-9 확인 (Step 8) (depends: T-05, T-06, T-07)

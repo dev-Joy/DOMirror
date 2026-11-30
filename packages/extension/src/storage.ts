@@ -8,6 +8,10 @@ function changesKey(origin: string): string {
   return `domirror:changes:${origin}`;
 }
 
+export function contentChangesKey(origin: string): string {
+  return `domirror:content-changes:${origin}`;
+}
+
 function commentsKey(origin: string): string {
   return `domirror:comments:${origin}`;
 }
@@ -43,6 +47,16 @@ export async function loadEntries<T>(origin: string): Promise<T[]> {
 /** 빈 목록이면 키를 지워 저장소에 잔여물을 남기지 않는다. */
 export async function saveEntries<T>(origin: string, entries: readonly T[]): Promise<void> {
   return saveList(changesKey(origin), entries);
+}
+
+/** origin별 로컬 텍스트·삭제 변경 목록(INT-019 FR-9). 저장값이 배열이 아니면 빈 목록으로 본다. */
+export async function loadContentEntries<T>(origin: string): Promise<T[]> {
+  return loadList<T>(contentChangesKey(origin));
+}
+
+/** 빈 목록이면 키를 지워 저장소에 잔여물을 남기지 않는다(INT-019 FR-9). */
+export async function saveContentEntries<T>(origin: string, entries: readonly T[]): Promise<void> {
+  return saveList(contentChangesKey(origin), entries);
 }
 
 /** origin별 화면 코멘트 목록(Q1=A). 여러 탭 병합 없이 목록 전체를 덮어쓴다. */

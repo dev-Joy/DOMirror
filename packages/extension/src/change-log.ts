@@ -1,4 +1,5 @@
 import { formatSourceLocation, type ComponentRuntimeInfo, type StyleChangeInput } from '@domirror/shared';
+import { isValidStyleToken } from './css-tokens.js';
 import { isComponentRuntimeInfo, normalizeRuntimeInfo } from './runtime-format.js';
 import { toProjectPath } from './source-path.js';
 
@@ -44,11 +45,13 @@ export function recordChange(log: readonly LocalChange[], next: LocalChange, act
   const index = log.findIndex((c) => changeKey(c) === key);
   if (index === -1) return [...log, next];
   const existing = log[index];
+  const { token: _prevToken, ...existingRest } = existing;
   const merged: LocalChange = {
-    ...existing,
+    ...existingRest,
     after: next.after,
     stale: false,
     ...(next.styleProps !== undefined ? { styleProps: next.styleProps } : {}),
+    ...(next.token !== undefined ? { token: next.token } : {}),
   };
   return log.map((c, i) => (i === index ? merged : c));
 }
@@ -131,16 +134,18 @@ export function diffLog(prev: readonly LocalChange[], next: readonly LocalChange
   return { dirty, removed };
 }
 
-/** 저장소에서 읽은 항목을 복원 상태로 표시한다(E-6). 형태가 맞지 않는 값은 버리고 styleProps는 제거하며 경로를 정규화한다(INT-016·INT-017). */
+/** 저장소에서 읽은 항목을 복원 상태로 표시한다(E-6). 형태가 맞지 않는 값은 버리고 styleProps는 제거하며 경로를 정규화한다(INT-016·INT-017·INT-018). */
 export function restoreStale(entries: readonly unknown[], root?: string | null): LocalChange[] {
   return entries.filter(isLocalChange).map((c) => {
-    const { styleProps: _styleProps, component: rawComponent, ...rest } = c;
+    const { styleProps: _styleProps, component: rawComponent, token: rawToken, ...rest } = c;
     const source = rest.source ? { ...rest.source, file: toProjectPath(rest.source.file, root) } : null;
     const component = isComponentRuntimeInfo(rawComponent) ? normalizeRuntimeInfo(rawComponent, root) : undefined;
+    const token = isValidStyleToken(rawToken) ? { name: rawToken.name, value: rawToken.value } : undefined;
     return {
       ...rest,
       source,
       ...(component !== undefined ? { component } : {}),
+      ...(token !== undefined ? { token } : {}),
       stale: true,
     };
   });

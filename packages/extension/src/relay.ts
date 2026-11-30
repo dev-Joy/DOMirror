@@ -1,9 +1,13 @@
 import {
   CHANGES_PATH,
   COMMENTS_PATH,
+  CONTENT_CHANGES_PATH,
+  type ContentChangeInput,
   type PostChangesRequest,
   type PostCommentsRequest,
+  type PostContentChangesRequest,
   type ScreenCommentInput,
+  type SendChangesResult,
   type SendResult,
   type StyleChangeInput,
 } from '@domirror/shared';
@@ -88,4 +92,39 @@ export async function postComments(
   fetchImpl: typeof fetch = fetch,
 ): Promise<SendResult> {
   return postJson(port, COMMENTS_PATH, { comments } satisfies PostCommentsRequest, fetchImpl);
+}
+
+/** `POST http://127.0.0.1:<port>/content-changes`. */
+export async function postContentChanges(
+  port: number,
+  changes: ContentChangeInput[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<SendResult> {
+  return postJson(port, CONTENT_CHANGES_PATH, { changes } satisfies PostContentChangesRequest, fetchImpl);
+}
+
+/**
+ * CSS 변경과 텍스트·요소 삭제 변경을 함께 전송한다(E-6).
+ * - `contentChanges`가 비어 있으면 `/content-changes`를 호출하지 않고 `postChanges` 결과를 그대로 반환한다.
+ * - `changes`가 비어 있고 `contentChanges`만 있으면 `/changes`를 호출하지 않고 `{ ok: true, accepted: 0, content }`를 반환한다.
+ * - 둘 다 있으면 병렬 전송해 한쪽이 실패해도 다른 쪽 결과를 함께 돌려준다.
+ */
+export async function sendAllChanges(
+  port: number,
+  changes: StyleChangeInput[],
+  contentChanges?: ContentChangeInput[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<SendChangesResult> {
+  if (!contentChanges || contentChanges.length === 0) {
+    return postChanges(port, changes, fetchImpl);
+  }
+  if (changes.length === 0) {
+    const content = await postContentChanges(port, contentChanges, fetchImpl);
+    return { ok: true, accepted: 0, content };
+  }
+  const [styleRes, content] = await Promise.all([
+    postChanges(port, changes, fetchImpl),
+    postContentChanges(port, contentChanges, fetchImpl),
+  ]);
+  return { ...styleRes, content };
 }

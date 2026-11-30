@@ -1,14 +1,20 @@
 import type {
   ComponentRuntimeInfo,
+  ContentChange,
+  ContentChangeInput,
   InstanceCount,
   LocationPrecision,
+  PendingContentChange,
   PostChangesRequest,
   PostCommentsRequest,
+  PostContentChangesRequest,
   ScreenComment,
   ScreenCommentInput,
   StyleChange,
   StyleChangeInput,
+  StyleToken,
   StyleWhitelistProps,
+  WordDiffPart,
 } from '@domirror/shared';
 import { BRIDGE_OWNER_MAX } from '@domirror/shared';
 import * as z from 'zod/v4';
@@ -18,6 +24,10 @@ const PositiveInt = z.number().int().positive();
 const TEXT_MAX = 2048;
 /** 스타일 화이트리스트 props 각 값의 최대 길이(INT-016). */
 const STYLE_PROP_MAX = 200;
+/** 텍스트 편집 before/after 최대 길이(INT-019 NFR-5). */
+export const CONTENT_TEXT_MAX = 2000;
+/** 요소 삭제 텍스트 미리보기 최대 길이(INT-019 FR-5·NFR-5). */
+export const REMOVE_PREVIEW_MAX = 80;
 /** 런타임 위치의 정확도(INT-011 FR-5). 변경 source에서는 미기재=빌드 플러그인 위치다(INT-013). */
 const LocationPrecisionSchema = z.enum(['exact', 'line-unverified']) satisfies z.ZodType<LocationPrecision>;
 
@@ -38,16 +48,24 @@ const StyleWhitelistPropsSchema = z
     message: 'styleProps must contain at least one whitelist key',
   }) satisfies z.ZodType<StyleWhitelistProps>;
 
+/** 적용한 CSS 사용자 정의 속성(디자인 토큰) 이름·해석값(INT-018 FR-10·NFR-4). */
+const StyleTokenSchema = z.object({
+  name: z.string().regex(/^--[A-Za-z0-9_-]+$/).max(STYLE_PROP_MAX),
+  value: z.string().max(STYLE_PROP_MAX),
+}) satisfies z.ZodType<StyleToken>;
+
+const ChangeSourceSchema = z.object({
+  file: z.string().min(1),
+  line: PositiveInt,
+  column: PositiveInt,
+  inherited: z.boolean(),
+  protected: z.boolean().optional(),
+  precision: LocationPrecisionSchema.optional(),
+});
+
 export const StyleChangeInputSchema = z.object({
   id: z.string().min(1),
-  source: z.object({
-    file: z.string().min(1),
-    line: PositiveInt,
-    column: PositiveInt,
-    inherited: z.boolean(),
-    protected: z.boolean().optional(),
-    precision: LocationPrecisionSchema.optional(),
-  }),
+  source: ChangeSourceSchema,
   selectorHint: z.string(),
   property: z.string().min(1),
   before: z.object({
@@ -59,6 +77,7 @@ export const StyleChangeInputSchema = z.object({
   createdAt: z.string(),
   instanceCount: InstanceCountSchema.optional(),
   styleProps: StyleWhitelistPropsSchema.optional(),
+  token: StyleTokenSchema.optional(),
 }) satisfies z.ZodType<StyleChangeInput>;
 
 export const StyleChangeSchema = StyleChangeInputSchema.extend({
@@ -119,3 +138,56 @@ export const ScreenCommentSchema = ScreenCommentInputSchema.extend({
 export const PostCommentsRequestSchema = z.object({
   comments: z.array(ScreenCommentInputSchema),
 }) satisfies z.ZodType<PostCommentsRequest>;
+
+export const WordDiffPartSchema = z.object({
+  op: z.enum(['equal', 'insert', 'delete']),
+  text: z.string().max(CONTENT_TEXT_MAX),
+}) satisfies z.ZodType<WordDiffPart>;
+
+const ContentChangeCommonFields = {
+  id: z.string().min(1),
+  source: ChangeSourceSchema,
+  selectorHint: z.string(),
+  pageUrl: z.string(),
+  createdAt: z.string(),
+};
+
+export const TextContentChangeInputSchema = z.object({
+  ...ContentChangeCommonFields,
+  kind: z.literal('text'),
+  before: z.string().max(CONTENT_TEXT_MAX),
+  after: z.string().max(CONTENT_TEXT_MAX),
+  diff: z.array(WordDiffPartSchema),
+});
+
+export const RemoveContentChangeInputSchema = z.object({
+  ...ContentChangeCommonFields,
+  kind: z.literal('remove'),
+  tag: z.string().min(1),
+  textPreview: z.string().max(REMOVE_PREVIEW_MAX),
+});
+
+export const ContentChangeInputSchema = z.discriminatedUnion('kind', [
+  TextContentChangeInputSchema,
+  RemoveContentChangeInputSchema,
+]) satisfies z.ZodType<ContentChangeInput>;
+
+export const ContentChangeSchema = z.discriminatedUnion('kind', [
+  TextContentChangeInputSchema.extend({ status: z.enum(['pending', 'applied']) }),
+  RemoveContentChangeInputSchema.extend({ status: z.enum(['pending', 'applied']) }),
+]) satisfies z.ZodType<ContentChange>;
+
+export const PendingContentChangeSchema = z.discriminatedUnion('kind', [
+  TextContentChangeInputSchema.extend({
+    status: z.enum(['pending', 'applied']),
+    warning: ProtectedAreaWarningSchema.optional(),
+  }),
+  RemoveContentChangeInputSchema.extend({
+    status: z.enum(['pending', 'applied']),
+    warning: ProtectedAreaWarningSchema.optional(),
+  }),
+]) satisfies z.ZodType<PendingContentChange>;
+
+export const PostContentChangesRequestSchema = z.object({
+  changes: z.array(ContentChangeInputSchema),
+}) satisfies z.ZodType<PostContentChangesRequest>;

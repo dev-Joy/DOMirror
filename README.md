@@ -141,12 +141,16 @@ MCP 도구:
 
 | 도구 | 입력 | 출력 |
 | :--- | :--- | :--- |
-| `list_pending_changes` | 없음 | `{ changes: PendingChange[] }` — 아직 반영되지 않은 변경. 보호 영역에서 온 항목에는 `warning`이 함께 오며, 경고만 하고 차단하지 않습니다. React 런타임에서 얻은 경우 `instanceCount`(같은 컴포넌트가 화면에 렌더된 수 = 수정 시 함께 바뀌는 범위)가 함께 옵니다. `source.precision`이 없으면 빌드 플러그인 위치(정확), `exact`면 라인을 확인한 React 런타임 위치, `line-unverified`면 줄이 수십 행 어긋날 수 있는 React 런타임 추정 위치입니다(파일·컴포넌트 이름·`selectorHint`로 확인한 뒤 수정). |
+| `list_pending_changes` | 없음 | `{ changes: PendingChange[] }` — 아직 반영되지 않은 변경. 보호 영역에서 온 항목에는 `warning`이 함께 오며, 경고만 하고 차단하지 않습니다. React 런타임에서 얻은 경우 `instanceCount`(같은 컴포넌트가 화면에 렌더된 수 = 수정 시 함께 바뀌는 범위)가 함께 옵니다. 디자인 토큰(`var(--이름)`)을 적용한 항목에는 `token`(`name`·기록 시점 해석값 `value`)이 함께 와 리터럴 대신 토큰 참조를 소스에 반영하도록 안내합니다. `source.precision`이 없으면 빌드 플러그인 위치(정확), `exact`면 라인을 확인한 React 런타임 위치, `line-unverified`면 줄이 수십 행 어긋날 수 있는 React 런타임 추정 위치입니다(파일·컴포넌트 이름·`selectorHint`로 확인한 뒤 수정). |
 | `mark_changes_applied` | `{ ids: string[] }` (1개 이상) | `{ applied: string[], notFound: string[] }` |
+| `list_pending_content_changes` | 없음 | `{ changes: PendingContentChange[] }` — 아직 반영되지 않은 텍스트 편집(`kind: 'text'`)·요소 삭제(`kind: 'remove'`) 변경. 보호 영역에서 온 항목에는 `warning`이 함께 옵니다. 텍스트는 props·i18n 리소스·상수에서 올 수 있으므로 출처를 확인해 반영한 뒤 `mark_content_changes_applied`로 표시합니다. |
+| `mark_content_changes_applied` | `{ ids: string[] }` (1개 이상) | `{ applied: string[], notFound: string[] }` — 텍스트·요소 삭제 변경을 소스에 반영한 뒤 호출합니다. |
 | `list_comments` | 없음 | `{ comments: ScreenComment[] }` — 아직 처리하지 않은(open) 코멘트. 안내된 위치의 소스를 고친 뒤 `mark_comments_resolved`로 닫습니다. |
 | `mark_comments_resolved` | `{ ids: string[] }` (1개 이상) | `{ resolved: string[], notFound: string[] }` — 요청한 수정을 소스에 반영한 뒤 호출합니다. |
 
-`StyleChange` 주요 필드: `source`(`file`·`line`·`column`·`inherited`·`protected`(선택)·`precision`(선택: 없음=빌드 플러그인 위치, `exact`·`line-unverified`=React 런타임 위치)), `selectorHint`, `property`, `before`(`authored`: 작성 원문 또는 `null`, `computed`: 계산값), `after`, `pageUrl`, `warning`(선택: `code`=`protected-area`, `reason`=`pattern`·`node_modules`, `message`=고정 안내 문구), `instanceCount`(선택: `count`·`capped` — 변경을 기록한 시점에 같은 컴포넌트가 화면에 렌더된 수. 그 컴포넌트를 고치면 이만큼 함께 바뀝니다. `capped`가 `true`면 탐색 상한에 닿은 값이라 `N+`로 읽습니다). `instanceCount`는 선택 필드라 예전 페이로드도 그대로 통과합니다. props는 서버로 보내지 않습니다.
+`StyleChange` 주요 필드: `source`(`file`·`line`·`column`·`inherited`·`protected`(선택)·`precision`(선택: 없음=빌드 플러그인 위치, `exact`·`line-unverified`=React 런타임 위치)), `selectorHint`, `property`, `before`(`authored`: 작성 원문 또는 `null`, `computed`: 계산값), `after`, `pageUrl`, `warning`(선택: `code`=`protected-area`, `reason`=`pattern`·`node_modules`, `message`=고정 안내 문구), `instanceCount`(선택: `count`·`capped` — 변경을 기록한 시점에 같은 컴포넌트가 화면에 렌더된 수. 그 컴포넌트를 고치면 이만큼 함께 바뀝니다. `capped`가 `true`면 탐색 상한에 닿은 값이라 `N+`로 읽습니다), `token`(선택: `name`·`value` — `after`가 CSS 사용자 정의 속성 토큰 참조일 때 토큰 이름과 기록 시점 선택 요소 문맥의 해석값). `instanceCount`와 `token`은 선택 필드라 예전 페이로드도 그대로 통과합니다. props는 서버로 보내지 않습니다.
+
+`ContentChange` 주요 필드: 공통으로 `id`, `kind`(`'text'`·`'remove'`), `source`(`StyleChange.source`와 동일), `selectorHint`, `pageUrl`, `createdAt`, `status`(`'pending'`·`'applied'`), `warning`(선택: 보호 영역 경고). 텍스트 변경(`kind: 'text'`)은 `before`·`after`·`diff`(`WordDiffPart[]`: `op`=`equal`|`insert`|`delete`, `text`)를, 요소 삭제(`kind: 'remove'`)는 `tag`(소문자 태그명)·`textPreview`(공백 정규화 후 최대 80자)를 가집니다. 서버는 `POST /content-changes`로 받은 항목을 메모리에 보관합니다.
 
 `ScreenComment` 주요 필드: `source`(`file`·`line`·`column`·`inherited`), `selectorHint`, `pageUrl`, `body`, `createdAt`, `status`(`open`·`resolved`), `id`, `component`(선택: React 런타임에서 얻은 `name`, `definition`·`callSite`(`file`·`line`·`column`·`precision`), `owners`, `via`). 서버는 `POST /comments`로 받은 코멘트를 메모리에 보관하고, `list_comments`는 `open`만 돌려줍니다. `component`는 선택 필드라 예전 페이로드도 그대로 통과합니다. 패널·프롬프트에 보이는 props와 인스턴스 수는 코멘트에 싣지 않습니다.
 
@@ -260,8 +264,8 @@ domirror MCP의 list_pending_changes로 대기 중인 CSS 변경을 가져와 �
 2. 서버를 실행하고 Claude Code에 등록합니다.
 3. 앱 탭에서 DOMirror 툴바 아이콘을 누르면 패널이 열리고 선택 모드가 됩니다(다시 누르면 꺼지고 페이지에 적용한 편집은 원복됩니다. 변경 내역은 익스텐션 저장소에 남아 다시 켜면 복원됩니다).
 4. 요소를 클릭하면 패널에 소스 위치가 표시됩니다. 위치가 없는 요소는 가장 가까운 조상의 위치를 쓰고 "조상 위치"로 표시합니다. `<html>`·`<body>`(페이지 여백)는 선택할 수 없어 호버 윤곽선이 그려지지 않고, 클릭하면 기존 선택을 유지한 채 "`<html>`/`<body>`는 선택할 수 없습니다. 안쪽 요소를 선택하세요." 안내만 표시합니다.
-5. 패널에서 색·간격·크기·글꼴 속성을 편집합니다. 변경은 즉시 화면에 적용되고 "변경 내역"에 쌓입니다(개별·전체 되돌리기 가능).
-6. 포트를 확인하고 **에이전트에 보내기**를 누릅니다. 응답이 올 때까지 편집·되돌리기가 잠깁니다. 성공하면 보낸 항목이 변경 내역에서 빠지고, 실패하면 내역이 유지되고 패널에 사유와 포트가 표시됩니다.
+5. 패널에서 색·간격·크기·글꼴 속성을 편집합니다. 현재 작성값이 CSS 변수(`var(--이름)`)면 속성 옆에 `◆ --이름` 배지가 표시되며, 입력란 옆 `◆` 버튼을 누르면 페이지 스타일시트의 디자인 토큰 목록(속성 종류별 기본 필터 + 전체 이름 검색)에서 골라 `var(--이름)`으로 적용할 수 있습니다. CSS 속성 위 "텍스트 · 구조" 영역에서는 자식 요소가 없는 순수 텍스트 요소의 텍스트를 실시간으로 편집(단어 diff로 변경 내역 표시)하거나, **요소 삭제** 버튼으로 선택한 요소를 화면에서 숨김 미리보기(`display: none !important`)할 수 있습니다. 변경은 즉시 화면에 적용되고 "변경 내역"에 쌓입니다(개별·전체 되돌리기 가능).
+6. 포트를 확인하고 **에이전트에 보내기**를 누릅니다. CSS 변경(`/changes`)과 텍스트·요소 삭제 변경(`/content-changes`)이 함께 전송되며, 응답이 올 때까지 편집·되돌리기가 잠깁니다. 성공하면 보낸 항목이 변경 내역에서 빠지고, 실패(또는 구버전 서버 등으로 한쪽만 실패)하면 실패한 목록은 유지되고 패널에 사유와 포트가 표시됩니다.
 7. 같은 탭에서 소스 반영 결과를 바로 보려면 **반영 확인**을 누릅니다. 전송한 항목의 인라인 값을 해제한 뒤 소스 값과 비교해 항목별로 일치·불일치·확인 불가를 표시합니다. 미전송 편집값은 그대로 유지되고, 처리한 전송 기록은 비워집니다(1회성).
 8. 에이전트에게 반영을 지시합니다(위 프롬프트 예). 에이전트는 반영 후 `mark_changes_applied`를 호출합니다.
 9. 페이지를 새로고침해 소스 반영 결과를 확인합니다. chrome-devtools-mcp를 등록했다면 에이전트 보고(일치·불일치·검증 불가)로 확인할 수 있어 새로고침을 생략해도 됩니다.
@@ -307,6 +311,8 @@ AI 프롬프트 복사: MCP를 사용하지 않는 AI 도구(웹 채팅 등)에 
 - **Shadow DOM**: Shadow DOM 내부 요소는 선택할 수 없습니다. open Shadow DOM은 안내를 표시하지만, closed Shadow DOM은 감지하지 못해 호스트 요소가 선택됩니다.
 - **키보드**: 선택 모드에서 Enter 키는 가로채지 않습니다(포커스된 버튼·링크가 그대로 동작).
 - **이전값(`before.authored`)은 근사치**: `!important` → 인라인 → 명시도 → 문서 순서만 비교하며 `@layer` 순서·중첩 규칙·Shadow DOM 스타일시트는 반영하지 않습니다. `:hover` 등 상태 선택자의 영향을 받을 수 있습니다.
+- **디자인 토큰 수집 한계**: 토큰 이름 수집은 최상위 문서의 동일 출처 `document.styleSheets`와 `document.adoptedStyleSheets`만 대상으로 합니다. 교차 출처 스타일시트, Shadow DOM 내부 시트, 요소 인라인 `style`로 정의된 토큰은 목록에 수집되지 않습니다(해석은 가능). 응답성을 위해 수집은 최대 2,000개, 목록 표시는 최대 50행으로 제한합니다.
+- **텍스트 편집·요소 삭제 한계**: 텍스트 직접 편집은 자식 요소가 없는 순수 텍스트 노드만 지원합니다(입력·미디어·SVG·자식 요소가 있는 컨테이너는 비활성화 + 사유 표시). 텍스트 미리보기는 DOM 텍스트 노드의 `nodeValue`만 바꾸므로 React/Vue 상태 재렌더 시 덮어써질 수 있으며, 요소가 교체되면 변경 내역에 `stale`(페이지 표시가 사라졌을 수 있음)로 남습니다. 요소 삭제 미리보기는 DOM 노드를 실제로 제거하지 않고 인라인 `display: none !important`로 숨기므로, React/Vue가 해당 요소의 `style.display`를 직접 관리·재렌더하면 숨김이 풀릴 수 있습니다. **반영 확인** 버튼은 CSS 변경 전용이며 텍스트·요소 삭제 변경은 대상에 포함되지 않습니다.
 - **적용 방식**: 편집값은 요소의 인라인 `!important`로 적용됩니다.
 - **전송 중 잠금과 전송 후 편집**: **에이전트에 보내기**를 누르면 응답이 올 때까지(서버가 응답하지 않으면 최대 약 10초) 편집 필드와 개별·전체 되돌리기 버튼이 잠기고 상태에 "전송 중…"이 표시됩니다. 요소 선택과 간격 보기는 그대로 쓸 수 있습니다. 전송이 성공하면 보낸 항목은 변경 내역에서 빠지고 페이지에는 보낸 값이 **반영 확인 전까지** 그대로 보입니다. 실패(서버 꺼짐·포트 불일치·시간 초과)하면 잠금만 풀리고 내역은 그대로 남습니다. 보낸 뒤 같은 요소·속성을 다시 편집하면 `before.authored`는 직전에 보낸 값이 되고, 그 항목을 되돌리면 페이지도 보낸 값으로 돌아갑니다(반영 확인 전까지이며, 확인 후에는 최초 원래 값으로 돌아갑니다). 보낸 값을 취소하려면 원래 값으로 다시 편집해 생긴 "보낸 값 → 원래 값" 항목을 보내세요. 단, 새로고침·재활성화로 복원되었거나 HMR로 교체되어 "페이지 표시가 사라졌을 수 있음"이 붙은 항목은 페이지가 이미 원래 값을 보이므로, 보낸 뒤에는 이 방법으로 취소 항목을 만들 수 없습니다. 보내기 전에 목록을 확인하고 필요 없는 항목은 되돌리기로 지우세요. 응답을 기다리는 중에 익스텐션을 끄면 페이지 표시는 원복되고 보낸 항목은 저장소에 남아 다시 켤 때 복원됩니다. 다시 보내면 서버의 같은 항목이 새로 대기 상태가 될 뿐 중복되지 않습니다.
   - **반영 확인**: 전송 기록이 1건 이상이고 전송 중이 아닐 때 활성됩니다. 누르면 전송한 항목의 인라인 `!important`만 해제해 소스 값이 보이게 하고, 같은 동기 구간에서 computed를 보낸 값과 비교해 항목별로 `일치`·`불일치`·`확인 불가`와 상태 줄 요약(`반영 확인: 일치 n · 불일치 m · 확인 불가 k`)을 표시합니다. 미전송 편집값은 해제하지 않으므로 그대로 유지되고, 화면 깜빡임을 막기 위해 측정 동안에만 `transition`을 잠시 끕니다. 요소가 페이지에서 교체되었거나(확인 불가: 분리) 보낸 값을 브라우저가 계산하지 못하면(빈 값) 확인 불가로 보고합니다. 전송 기록은 확인 후 비워지므로(1회성) 다시 확인하려면 다시 보내야 합니다.

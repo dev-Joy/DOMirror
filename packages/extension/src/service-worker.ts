@@ -1,6 +1,6 @@
-import type { SendResult, WorkerToContentMessage } from '@domirror/shared';
+import type { SendChangesResult, WorkerToContentMessage } from '@domirror/shared';
 import { isSendCommentsMessage, isSendMessage } from './message-guard.js';
-import { postChanges, postComments } from './relay.js';
+import { postComments, sendAllChanges } from './relay.js';
 
 const TOP_FRAME = 0;
 
@@ -34,11 +34,11 @@ async function toggleOrInject(tabId: number): Promise<void> {
   }
 }
 
-chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse: (result: SendResult) => void) => {
+chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse: (result: SendChangesResult) => void) => {
   if (sender.id !== chrome.runtime.id) return false;
 
   if (isSendMessage(message)) {
-    postChanges(message.port, message.changes)
+    sendAllChanges(message.port, message.changes, message.contentChanges)
       .then(sendResponse)
       .catch((error: unknown) => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }));
     return true; // 비동기 응답

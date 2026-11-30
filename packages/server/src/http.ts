@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import {
   CHANGES_PATH,
   COMMENTS_PATH,
+  CONTENT_CHANGES_PATH,
   HEALTH_PATH,
   MCP_PATH,
   type HealthResponse,
@@ -11,9 +12,10 @@ import {
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { localhostHostValidation, toNodeHandler } from '@modelcontextprotocol/node';
 import type { CommentStore } from './comment-store.js';
+import { ContentChangeStore } from './content-store.js';
 import { createMcpFactory, SERVER_NAME, SERVER_VERSION } from './mcp.js';
 import { isOriginAllowed } from './origin.js';
-import { PostChangesRequestSchema, PostCommentsRequestSchema } from './schema.js';
+import { PostChangesRequestSchema, PostCommentsRequestSchema, PostContentChangesRequestSchema } from './schema.js';
 import type { ChangeStore } from './store.js';
 
 /** `POST /changes`·`/comments`·`/mcp` 공통 본문 상한. */
@@ -109,7 +111,22 @@ async function handlePostComments(req: IncomingMessage, res: ServerResponse, sto
   sendJson(res, 200, { accepted: ids.length, ids } satisfies PostCommentsResponse);
 }
 
-/** 라우트 핸들러 공통 예외 응답(`/changes`·`/comments` 동일 문구). */
+async function handlePostContentChanges(
+  req: IncomingMessage,
+  res: ServerResponse,
+  store: ContentChangeStore,
+): Promise<void> {
+  const parsed = PostContentChangesRequestSchema.safeParse(await readJson(req));
+  if (!parsed.success) {
+    sendJson(res, 400, { error: 'Invalid request body', issues: parsed.error.issues });
+    return;
+  }
+
+  const ids = store.upsert(parsed.data.changes);
+  sendJson(res, 200, { accepted: ids.length, ids } satisfies PostChangesResponse);
+}
+
+/** 라우트 핸들러 공통 예외 응답(`/changes`·`/comments`·`/content-changes` 동일 문구). */
 function respondError(res: ServerResponse, error: unknown): void {
   if (res.headersSent) return;
   if (error instanceof HttpError) {
@@ -120,10 +137,16 @@ function respondError(res: ServerResponse, error: unknown): void {
 }
 
 /** 바인딩은 호출 측(`listen(port, '127.0.0.1')`) 책임이다. */
-export function createHttpServer(opts: { store: ChangeStore; commentStore: CommentStore; extensionId?: string }): Server {
+export function createHttpServer(opts: {
+  store: ChangeStore;
+  commentStore: CommentStore;
+  contentStore?: ContentChangeStore;
+  extensionId?: string;
+}): Server {
   const { store, commentStore, extensionId } = opts;
+  const contentStore = opts.contentStore ?? new ContentChangeStore();
   const validateHost = localhostHostValidation();
-  const mcpHandler = createMcpHandler(createMcpFactory(store, commentStore));
+  const mcpHandler = createMcpHandler(createMcpFactory(store, commentStore, contentStore));
   const mcpNodeHandler = toNodeHandler(mcpHandler, { maxRequestBodySize: MAX_BODY_BYTES });
 
   const server = createServer((req, res) => {
@@ -151,6 +174,10 @@ export function createHttpServer(opts: { store: ChangeStore; commentStore: Comme
     // POST /comments — commentStore는 이 라우트와 MCP list_comments·mark_comments_resolved가 공유한다.
     if (pathname === COMMENTS_PATH && req.method === 'POST') {
       handlePostComments(req, res, commentStore).catch((error: unknown) => respondError(res, error));
+      return;
+    }
+    if (pathname === CONTENT_CHANGES_PATH && req.method === 'POST') {
+      handlePostContentChanges(req, res, contentStore).catch((error: unknown) => respondError(res, error));
       return;
     }
     sendJson(res, 404, { error: 'Not found' });

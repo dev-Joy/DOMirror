@@ -20,17 +20,25 @@ function idOf(value: unknown): string | null {
 }
 
 /** `chrome.storage.local` 저장 전 `styleProps`를 명시적으로 제거한다(INT-016 저장소 격리). */
-function stripForStorage(change: LocalChange): Omit<LocalChange, 'styleProps'> {
-  const { styleProps: _styleProps, ...rest } = change;
-  return rest;
+function defaultSanitize<T extends { id: string }>(entry: T): unknown {
+  if ('styleProps' in entry) {
+    const { styleProps: _styleProps, ...rest } = entry as T & { styleProps?: unknown };
+    return rest;
+  }
+  return entry;
 }
 
 /**
  * 저장소 값과 이 세션 목록을 합친다. 다른 세션의 항목은 그대로 두고(유실 0),
- * `removed` id는 빼고, `dirty` id는 이 세션 값(`styleProps` 제외)으로 바꾸거나 뒤에 붙인다.
+ * `removed` id는 빼고, `dirty` id는 이 세션 값(`sanitize` 적용)으로 바꾸거나 뒤에 붙인다.
  */
-export function mergeForSave(stored: readonly unknown[], log: readonly LocalChange[], diff: LogDiff): unknown[] {
-  const mine = new Map(log.filter((c) => diff.dirty.has(c.id)).map((c) => [c.id, stripForStorage(c)]));
+export function mergeForSave<T extends { id: string } = LocalChange>(
+  stored: readonly unknown[],
+  log: readonly T[],
+  diff: LogDiff,
+  sanitize: (entry: T) => unknown = defaultSanitize,
+): unknown[] {
+  const mine = new Map(log.filter((c) => diff.dirty.has(c.id)).map((c) => [c.id, sanitize(c)]));
   const out: unknown[] = [];
   const written = new Set<string>();
   for (const entry of stored) {
@@ -49,16 +57,18 @@ export function mergeForSave(stored: readonly unknown[], log: readonly LocalChan
 }
 
 /** 저장을 순서대로 실행한다. 실패한 저장의 변경분은 다음 저장에 다시 포함한다. */
-export class ChangeSync {
+export class ChangeSync<T extends { id: string } = LocalChange> {
   readonly #store: EntryStore;
-  readonly #getLog: () => readonly LocalChange[];
+  readonly #getLog: () => readonly T[];
+  readonly #sanitize?: (entry: T) => unknown;
   readonly #dirty = new Set<string>();
   readonly #removed = new Set<string>();
   #queue: Promise<void> = Promise.resolve();
 
-  constructor(store: EntryStore, getLog: () => readonly LocalChange[]) {
+  constructor(store: EntryStore, getLog: () => readonly T[], sanitize?: (entry: T) => unknown) {
     this.#store = store;
     this.#getLog = getLog;
+    this.#sanitize = sanitize;
   }
 
   /** 변경분을 기록하고 저장을 예약한다. 반환 Promise는 이 저장의 완료·실패를 알린다. */
@@ -75,7 +85,7 @@ export class ChangeSync {
       this.#removed.clear();
       try {
         const stored = await this.#store.load();
-        await this.#store.save(mergeForSave(stored, this.#getLog(), pending));
+        await this.#store.save(mergeForSave(stored, this.#getLog(), pending, this.#sanitize));
       } catch (error) {
         for (const id of pending.dirty) if (!this.#removed.has(id)) this.#dirty.add(id);
         for (const id of pending.removed) this.#removed.add(id);

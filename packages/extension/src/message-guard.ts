@@ -1,13 +1,14 @@
 import type { ContentToWorkerCommentsMessage, ContentToWorkerMessage } from '@domirror/shared';
 
-/** content → service worker 스타일 변경 전송 메시지 판별. */
+/** content → service worker 스타일·텍스트·삭제 변경 전송 메시지 판별(E-12). */
 export function isSendMessage(message: unknown): message is ContentToWorkerMessage {
+  if (typeof message !== 'object' || message === null) return false;
+  const m = message as { type?: unknown; port?: unknown; changes?: unknown; contentChanges?: unknown };
   return (
-    typeof message === 'object' &&
-    message !== null &&
-    (message as { type?: unknown }).type === 'domirror:send' &&
-    typeof (message as { port?: unknown }).port === 'number' &&
-    Array.isArray((message as { changes?: unknown }).changes)
+    m.type === 'domirror:send' &&
+    typeof m.port === 'number' &&
+    Array.isArray(m.changes) &&
+    (m.contentChanges === undefined || Array.isArray(m.contentChanges))
   );
 }
 

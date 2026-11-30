@@ -125,6 +125,53 @@ describe('recordChange', () => {
     expect(log).toHaveLength(1);
     expect(log[0].styleProps).toEqual({ variant: 'danger', size: 'lg' });
   });
+
+  it('토큰 → 리터럴 재편집 시 token을 제거하고 최초 before를 유지한다 (INT-018 AC-4)', () => {
+    let log = recordChange(
+      [],
+      change({
+        property: 'color',
+        before: { authored: 'var(--text-base)', computed: 'rgb(0, 0, 0)' },
+        after: 'var(--color-primary)',
+        token: { name: '--color-primary', value: '#3b82f6' },
+      }),
+      true,
+    );
+    log = recordChange(
+      log,
+      change({
+        id: 'id-2',
+        property: 'color',
+        before: { authored: 'var(--color-primary)', computed: 'rgb(59, 130, 246)' },
+        after: '#111111',
+      }),
+      true,
+    );
+    expect(log).toHaveLength(1);
+    expect(log[0].after).toBe('#111111');
+    expect(log[0].before).toEqual({ authored: 'var(--text-base)', computed: 'rgb(0, 0, 0)' });
+    expect(log[0]).not.toHaveProperty('token');
+  });
+
+  it('리터럴 → 토큰, 토큰 A → 토큰 B 재편집 시 token을 새 값으로 교체한다 (INT-018 AC-4)', () => {
+    let log = recordChange([], change({ property: 'color', after: '#111111' }), true);
+    log = recordChange(
+      log,
+      change({ id: 'id-2', property: 'color', after: 'var(--color-primary)', token: { name: '--color-primary', value: '#3b82f6' } }),
+      true,
+    );
+    expect(log).toHaveLength(1);
+    expect(log[0].token).toEqual({ name: '--color-primary', value: '#3b82f6' });
+
+    log = recordChange(
+      log,
+      change({ id: 'id-3', property: 'color', after: 'var(--color-danger)', token: { name: '--color-danger', value: '#ef4444' } }),
+      true,
+    );
+    expect(log).toHaveLength(1);
+    expect(log[0].after).toBe('var(--color-danger)');
+    expect(log[0].token).toEqual({ name: '--color-danger', value: '#ef4444' });
+  });
 });
 
 describe('originalValue', () => {
@@ -204,6 +251,16 @@ describe('sendable', () => {
     const out = sendable(log);
     expect(out[0].styleProps).toEqual({ variant: 'primary', className: 'btn' });
     expect(out[1]).not.toHaveProperty('styleProps');
+  });
+
+  it('token은 전송 계약에 그대로 유지하고 미설정 항목은 생략한다 (INT-018 AC-5)', () => {
+    const log = [
+      change({ property: 'color', after: 'var(--color-primary)', token: { name: '--color-primary', value: '#3b82f6' } }),
+      change({ id: 'id-2', property: 'padding-top' }),
+    ];
+    const out = sendable(log);
+    expect(out[0].token).toEqual({ name: '--color-primary', value: '#3b82f6' });
+    expect(out[1]).not.toHaveProperty('token');
   });
 });
 
@@ -373,5 +430,29 @@ describe('restoreStale', () => {
     expect(restored[1].source?.file).toBe('pages/Home.tsx');
     expect(restored[1].stale).toBe(true);
     expect(restored[1]).not.toHaveProperty('component');
+  });
+
+  it('token 복원: 정상·빈 해석값은 유지하고 잘못된 형태는 제거하며 구버전 항목은 그대로 복원한다 (INT-018 AC-5)', () => {
+    const valid = change({
+      id: 'tok-valid',
+      after: 'var(--color-primary)',
+      token: { name: '--color-primary', value: '#3b82f6' },
+    });
+    const emptyVal = change({
+      id: 'tok-empty',
+      after: 'var(--missing, #fff)',
+      token: { name: '--missing', value: '' },
+    });
+    const brokenName = { ...change({ id: 'tok-broken-name' }), token: { name: 'x', value: '#fff' } };
+    const brokenVal = { ...change({ id: 'tok-broken-val' }), token: { name: '--x', value: 123 } };
+    const legacy = change({ id: 'tok-legacy' });
+
+    const restored = restoreStale([valid, emptyVal, brokenName, brokenVal, legacy]);
+    expect(restored.map((c) => c.id)).toEqual(['tok-valid', 'tok-empty', 'tok-broken-name', 'tok-broken-val', 'tok-legacy']);
+    expect(restored[0].token).toEqual({ name: '--color-primary', value: '#3b82f6' });
+    expect(restored[1].token).toEqual({ name: '--missing', value: '' });
+    expect(restored[2]).not.toHaveProperty('token');
+    expect(restored[3]).not.toHaveProperty('token');
+    expect(restored[4]).not.toHaveProperty('token');
   });
 });

@@ -1,7 +1,10 @@
 import { formatSourceLocation, type InstanceCount } from '@domirror/shared';
 import { originalValue, type LocalChange } from './change-log.js';
+import type { LocalContentChange } from './content-log.js';
+import type { TextEditability } from './content-preview.js';
 import type { BlockedReason } from './picker.js';
 import { parsePickerColor } from './color.js';
+import { parseTokenRef, TOKEN_LIST_MAX, tokenKindsFor, type ResolvedToken } from './css-tokens.js';
 import { EDITABLE_PROPERTIES, PROPERTY_GROUP_LABELS, containerOf, type PropertyGroup } from './properties.js';
 import {
   formatInstanceCount,
@@ -181,12 +184,102 @@ export const EDITOR_CSS = `
 .editor { margin: 8px 0 0; }
 .editor .group { margin: 6px 0 2px; color: #59636e; font-size: 12px; font-weight: 600; }
 .editor .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 8px; }
-.editor label { display: flex; flex-direction: column; min-width: 0; font-size: 11px; color: #59636e; }
+.editor label, .editor .field { display: flex; flex-direction: column; min-width: 0; font-size: 11px; color: #59636e; }
+.editor .prop-head { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.editor .prop-name { flex: none; }
+.editor .token-badge {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: #ddf4ff;
+  color: #0969da;
+  font: 10px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.editor .token-badge[hidden] { display: none; }
 .editor input { box-sizing: border-box; width: 100%; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .editor select { box-sizing: border-box; width: 100%; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
-.editor .color-row { display: flex; gap: 4px; }
-.editor .color-row input[type="text"] { flex: 1; min-width: 0; }
+.editor .input-row, .editor .color-row { display: flex; gap: 4px; align-items: center; }
+.editor .input-row input[type="text"], .editor .color-row input[type="text"] { flex: 1; min-width: 0; }
 .editor input[type="color"] { flex: none; width: 28px; padding: 0; }
+.editor .token-btn {
+  flex: none;
+  padding: 0 5px;
+  line-height: 1.5;
+  font-size: 11px;
+  color: #0969da;
+  background: #f6f8fa;
+  border: 1px solid #d0d7de;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.editor .token-btn:hover:not(:disabled) { background: #ddf4ff; border-color: #54aeff; }
+.editor .token-popover {
+  grid-column: 1 / -1;
+  margin: 2px 0 4px;
+  padding: 6px;
+  background: #ffffff;
+  border: 1px solid #d0d7de;
+  border-radius: 6px;
+  box-shadow: 0 2px 6px rgba(31, 35, 40, 0.12);
+}
+.editor .token-search {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0 0 4px;
+  padding: 3px 6px;
+  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.editor .token-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.editor .token-opt {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 4px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #1f2328;
+  border-radius: 4px;
+}
+.editor .token-opt:hover { background: #eaeef2; }
+.editor .token-swatch {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid rgba(31, 35, 40, 0.2);
+}
+.editor .token-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.editor .token-val { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #59636e; }
+.editor .token-empty { padding: 4px; font-size: 11px; color: #59636e; }
+.editor .token-note { margin: 4px 0 0; font-size: 10px; color: #59636e; }
+.editor .token-note[hidden] { display: none; }
+.editor .content-section { display: flex; flex-direction: column; gap: 4px; margin: 0 0 6px; }
+.editor .content-section .muted { margin: 0; font-size: 11px; color: #59636e; }
+.editor .remove-btn {
+  align-self: flex-start;
+  padding: 2px 8px;
+  border: 1px solid #cf222e;
+  border-radius: 4px;
+  background: #ffffff;
+  color: #cf222e;
+  font: 12px/1.4 system-ui, -apple-system, sans-serif;
+  cursor: pointer;
+}
+.editor .remove-btn:hover:not(:disabled) { background: #ffebe9; }
+.editor .remove-btn:disabled { border-color: #d0d7de; color: #8c959f; background: #f6f8fa; cursor: not-allowed; }
 .changes { margin: 10px 0 0; padding-top: 8px; border-top: 1px solid #d0d4da; }
 .changes .head { display: flex; justify-content: space-between; align-items: center; margin: 0 0 6px; font-weight: 600; }
 .changes ul { list-style: none; margin: 0; padding: 0; }
@@ -195,11 +288,14 @@ export const EDITOR_CSS = `
 .changes li p { margin: 0; word-break: break-all; }
 .changes .path { font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: #59636e; }
 .changes .diff { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.changes .diff-del { text-decoration: line-through; background: #ffebe9; color: #82071e; padding: 0 2px; border-radius: 2px; }
+.changes .diff-ins { text-decoration: none; background: #dafbe1; color: #116329; padding: 0 2px; border-radius: 2px; }
+.changes .content-remove { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: #cf222e; }
 .changes .warn { color: #9a6700; font-size: 11px; }
 .changes .muted { color: #59636e; }
 .changes button { font: inherit; font-size: 12px; cursor: pointer; }
 .verify .ok { color: #1a7f37; font-size: 11px; }
-.editor input:disabled, .editor select:disabled, .changes button:disabled { cursor: progress; }
+.editor input:disabled, .editor select:disabled, .editor .token-btn:disabled, .changes button:disabled { cursor: progress; }
 .selected-outline {
   position: fixed;
   box-sizing: border-box;
@@ -213,6 +309,24 @@ export const EDITOR_CSS = `
 export interface EditorHandlers {
   /** 입력 확정(Enter·포커스 이동) 시 호출된다. */
   onEdit(property: string, value: string): void;
+  /** 텍스트 직접 편집(input) 시 호출된다(INT-019 FR-1). */
+  onEditText?(value: string): void;
+  /** 선택 요소 삭제(숨김 미리보기) 클릭 시 호출된다(INT-019 FR-4). */
+  onRemove?(): void;
+}
+
+export interface TokenProviderResult {
+  tokens: ResolvedToken[];
+  capped: boolean;
+}
+
+export interface EditorOptions {
+  /** 속성별 현재 작성 원문(authored). 순수 토큰 참조면 `◆ --이름` 배지를 표시한다(INT-018 FR-5). */
+  authored?: Readonly<Record<string, string | null>>;
+  /** 목록을 처음 열 때 1회 지연 호출해 토큰 목록을 공급한다(INT-018 FR-4·NFR-2). */
+  loadTokens?: () => TokenProviderResult;
+  /** 선택 요소의 텍스트 편집 가능 여부 및 삭제(숨김) 상태(INT-019 FR-1·FR-4). */
+  content?: { text: TextEditability; removed: boolean };
 }
 
 /** 선택 요소의 편집 필드를 그린다. `values`는 속성별 현재 값(계산값). null이면 선택 없음. `disabled`면 전송 중 잠금으로 입력 필드를 비활성화한다. */
@@ -221,6 +335,7 @@ export function renderEditor(
   values: Readonly<Record<string, string>> | null,
   handlers: EditorHandlers,
   disabled = false,
+  options?: EditorOptions,
 ): void {
   if (!values) {
     container.replaceChildren();
@@ -228,14 +343,68 @@ export function renderEditor(
   }
   const box = document.createElement('div');
   box.className = 'editor';
+
+  if (options?.content) {
+    const { text, removed } = options.content;
+    box.append(line('group', '텍스트 · 구조'));
+    const section = document.createElement('div');
+    section.className = 'content-section';
+
+    const textLabel = document.createElement('label');
+    textLabel.textContent = '텍스트';
+    const textInput = document.createElement('input');
+    textInput.type = 'text';
+    textInput.dataset.role = 'content-text';
+    textInput.spellcheck = false;
+    if (text.editable) {
+      textInput.value = text.text;
+      textInput.disabled = disabled;
+      textInput.addEventListener('input', () => handlers.onEditText?.(textInput.value));
+    } else {
+      textInput.value = '';
+      textInput.disabled = true;
+    }
+    textLabel.append(textInput);
+    section.append(textLabel);
+    if (!text.editable) {
+      section.append(line('muted', text.reason));
+    }
+
+    const removeBtn = document.createElement('button');
+    removeBtn.type = 'button';
+    removeBtn.className = 'remove-btn';
+    removeBtn.dataset.role = 'content-remove';
+    removeBtn.textContent = removed ? '삭제됨' : '요소 삭제';
+    removeBtn.disabled = disabled || removed;
+    if (!removed) {
+      removeBtn.addEventListener('click', () => handlers.onRemove?.());
+    }
+    section.append(removeBtn);
+    box.append(section);
+  }
+
   let grid: HTMLDivElement | null = null;
   let group: PropertyGroup | null = null;
+  let cachedTokens: TokenProviderResult | null = null;
+  let activePopover: { el: HTMLDivElement; property: string } | null = null;
+
+  const closePopover = (): void => {
+    if (activePopover) {
+      activePopover.el.remove();
+      activePopover = null;
+    }
+  };
+  const getTokens = (): TokenProviderResult => {
+    if (!cachedTokens) cachedTokens = options?.loadTokens ? options.loadTokens() : { tokens: [], capped: false };
+    return cachedTokens;
+  };
+
   // 컨테이너 조건 속성은 선택 요소 display가 해당 종류일 때만 그린다(FR-5·FR-6).
   const layoutContainer = containerOf(values.display);
   const visible = EDITABLE_PROPERTIES.filter(
     (p) => !p.containers || (layoutContainer !== null && p.containers.includes(layoutContainer)),
   );
-  for (const { name, group: g, options } of visible) {
+  for (const { name, group: g, options: selectOptions } of visible) {
     if (g !== group || !grid) {
       group = g;
       box.append(line('group', PROPERTY_GROUP_LABELS[g]));
@@ -243,33 +412,69 @@ export function renderEditor(
       grid.className = 'grid';
       box.append(grid);
     }
-    const label = document.createElement('label');
-    label.textContent = name;
     const current = values[name] ?? '';
-    if (options) {
+    if (selectOptions) {
       // 키워드 선택지는 select로 그리고, 선택지에 없는 현재 값은 맨 앞에 둔다(FR-7·FR-10).
+      const label = document.createElement('label');
+      label.textContent = name;
       const select = document.createElement('select');
       select.dataset.property = name;
       select.disabled = disabled;
-      if (!options.includes(current)) select.append(new Option(current, current));
-      for (const v of options) select.append(new Option(v, v));
+      if (!selectOptions.includes(current)) select.append(new Option(current, current));
+      for (const v of selectOptions) select.append(new Option(v, v));
       select.value = current;
       select.addEventListener('change', () => handlers.onEdit(name, select.value));
       label.append(select);
       grid.append(label);
       continue;
     }
+
+    const field = document.createElement('div');
+    field.className = 'field';
+
+    const head = document.createElement('div');
+    head.className = 'prop-head';
+    const propName = document.createElement('span');
+    propName.className = 'prop-name';
+    propName.textContent = name;
+    const badge = document.createElement('span');
+    badge.className = 'token-badge';
+    badge.hidden = true;
+    head.append(propName, badge);
+
+    const updateBadge = (rawValue: string | null | undefined): void => {
+      const tokenName = rawValue ? parseTokenRef(rawValue) : null;
+      if (tokenName) {
+        badge.textContent = `◆ ${tokenName}`;
+        badge.title = tokenName;
+        badge.hidden = false;
+      } else {
+        badge.textContent = '';
+        badge.hidden = true;
+      }
+    };
+    updateBadge(options?.authored?.[name]);
+
     const input = document.createElement('input');
     input.type = 'text';
     input.dataset.property = name;
     input.value = current;
     input.spellcheck = false;
     input.disabled = disabled;
-    input.addEventListener('change', () => handlers.onEdit(name, input.value));
+    input.addEventListener('change', () => {
+      updateBadge(input.value);
+      handlers.onEdit(name, input.value);
+    });
+
+    const row = document.createElement('div');
+    row.className = g === 'color' ? 'input-row color-row' : 'input-row';
+    row.append(input);
+
+    let picker: HTMLInputElement | null = null;
     if (g === 'color') {
       // 색 필드는 텍스트 입력 옆에 피커를 둔다. 변환 불가 값은 #000000(FR-1~FR-3·FR-10).
       const parsed = parsePickerColor(current);
-      const picker = document.createElement('input');
+      picker = document.createElement('input');
       picker.type = 'color';
       picker.dataset.property = name;
       picker.value = parsed?.hex ?? '#000000';
@@ -277,17 +482,120 @@ export function renderEditor(
       if (parsed && parsed.alpha < 1) picker.title = '알파 값은 텍스트로 편집하세요(피커는 불투명 색만 지원)';
       // Q-1=(a): 피커 확정(change) 시에만 반영한다.
       picker.addEventListener('change', () => {
-        input.value = picker.value;
-        handlers.onEdit(name, picker.value);
+        input.value = picker!.value;
+        updateBadge(null);
+        handlers.onEdit(name, picker!.value);
       });
-      const row = document.createElement('span');
-      row.className = 'color-row';
-      row.append(input, picker);
-      label.append(row);
-    } else {
-      label.append(input);
+      row.append(picker);
     }
-    grid.append(label);
+
+    if (options?.loadTokens) {
+      const tokenBtn = document.createElement('button');
+      tokenBtn.type = 'button';
+      tokenBtn.className = 'token-btn';
+      tokenBtn.dataset.tokenTrigger = name;
+      tokenBtn.textContent = '◆';
+      tokenBtn.title = '디자인 토큰 선택';
+      tokenBtn.disabled = disabled;
+      tokenBtn.addEventListener('click', () => {
+        if (activePopover?.property === name) {
+          closePopover();
+          return;
+        }
+        closePopover();
+
+        const popover = document.createElement('div');
+        popover.className = 'token-popover';
+
+        const search = document.createElement('input');
+        search.type = 'search';
+        search.className = 'token-search';
+        search.placeholder = '토큰 검색 (--...)';
+        search.spellcheck = false;
+
+        const list = document.createElement('ul');
+        list.className = 'token-list';
+
+        const note = document.createElement('p');
+        note.className = 'token-note';
+        note.hidden = true;
+
+        const renderList = (query: string): void => {
+          const { tokens, capped } = getTokens();
+          const q = query.trim().toLowerCase();
+          const kind = tokenKindsFor(name);
+          const matched = q
+            ? tokens.filter((t) => t.name.toLowerCase().includes(q))
+            : kind
+              ? tokens.filter((t) => t.kind === kind)
+              : tokens;
+          const shown = matched.slice(0, TOKEN_LIST_MAX);
+
+          list.replaceChildren();
+          if (shown.length === 0) {
+            const empty = document.createElement('li');
+            empty.className = 'token-empty';
+            empty.textContent = '일치하는 토큰이 없습니다.';
+            list.append(empty);
+          } else {
+            for (const t of shown) {
+              const li = document.createElement('li');
+              const opt = document.createElement('button');
+              opt.type = 'button';
+              opt.className = 'token-opt';
+              if (t.kind === 'color') {
+                const swatch = document.createElement('span');
+                swatch.className = 'token-swatch';
+                swatch.style.backgroundColor = t.value;
+                opt.append(swatch);
+              }
+              const optName = document.createElement('span');
+              optName.className = 'token-name';
+              optName.textContent = t.name;
+              const optVal = document.createElement('span');
+              optVal.className = 'token-val';
+              optVal.textContent = t.value;
+              opt.append(optName, optVal);
+              opt.addEventListener('click', () => {
+                const ref = `var(${t.name})`;
+                input.value = ref;
+                updateBadge(ref);
+                if (picker) picker.value = parsePickerColor(t.value)?.hex ?? '#000000';
+                closePopover();
+                handlers.onEdit(name, ref);
+              });
+              li.append(opt);
+              list.append(li);
+            }
+          }
+
+          const notes: string[] = [];
+          if (matched.length > TOKEN_LIST_MAX) notes.push(`+${matched.length - TOKEN_LIST_MAX}개 — 검색으로 좁히세요`);
+          if (capped) notes.push('토큰이 많아 일부만 수집됨');
+          note.textContent = notes.join(' · ');
+          note.hidden = notes.length === 0;
+        };
+
+        search.addEventListener('input', () => renderList(search.value));
+        popover.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') {
+            e.stopPropagation();
+            closePopover();
+            tokenBtn.focus();
+          }
+        });
+
+        popover.append(search, list, note);
+        renderList('');
+        field.after(popover);
+        activePopover = { el: popover, property: name };
+        search.focus();
+      });
+      row.append(tokenBtn);
+    }
+
+    field.append(head, row);
+    grid.append(field);
   }
   container.replaceChildren(box);
 }
@@ -295,6 +603,7 @@ export function renderEditor(
 export interface ChangesHandlers {
   onRevert(id: string): void;
   onRevertAll(): void;
+  onRevertContent?(id: string): void;
 }
 
 export function button(text: string, onClick: () => void, disabled = false): HTMLButtonElement {
@@ -312,8 +621,10 @@ export function renderChanges(
   log: readonly LocalChange[],
   handlers: ChangesHandlers,
   disabled = false,
+  contentLog: readonly LocalContentChange[] = [],
 ): void {
-  if (log.length === 0) {
+  const total = log.length + contentLog.length;
+  if (total === 0) {
     container.replaceChildren();
     return;
   }
@@ -322,7 +633,7 @@ export function renderChanges(
 
   const head = document.createElement('p');
   head.className = 'head';
-  head.append(`변경 내역 ${log.length}건`, button('전체 되돌리기', () => handlers.onRevertAll(), disabled));
+  head.append(`변경 내역 ${total}건`, button('전체 되돌리기', () => handlers.onRevertAll(), disabled));
 
   const list = document.createElement('ul');
   for (const c of log) {
@@ -339,6 +650,43 @@ export function renderChanges(
     body.append(line('muted', c.selectorHint));
     if (c.stale) body.append(line('warn', '페이지 표시가 사라졌을 수 있음(새로고침·HMR·재활성화로 요소가 바뀜)'));
     item.append(body, button('되돌리기', () => handlers.onRevert(c.id), disabled));
+    list.append(item);
+  }
+  for (const c of contentLog) {
+    const item = document.createElement('li');
+    item.dataset.id = c.id;
+    item.dataset.kind = c.kind;
+    const body = document.createElement('div');
+    body.className = 'body';
+    const where = c.source
+      ? `${formatSourceLocation(c.source)}${c.source.inherited ? ' (조상 위치)' : ''}${precisionSuffix(c.source.precision)}`
+      : '(위치 없음) — 전송 제외';
+    body.append(line(c.source ? 'path' : 'path warn', where));
+    if (c.kind === 'text') {
+      const diffP = document.createElement('p');
+      diffP.className = 'diff';
+      for (const part of c.diff) {
+        if (part.op === 'delete') {
+          const del = document.createElement('del');
+          del.className = 'diff-del';
+          del.textContent = part.text;
+          diffP.append(del);
+        } else if (part.op === 'insert') {
+          const ins = document.createElement('ins');
+          ins.className = 'diff-ins';
+          ins.textContent = part.text;
+          diffP.append(ins);
+        } else {
+          diffP.append(document.createTextNode(part.text));
+        }
+      }
+      body.append(diffP);
+    } else {
+      body.append(line('content-remove', `요소 삭제: <${c.tag}>${c.textPreview ? ` "${c.textPreview}"` : ''}`));
+    }
+    body.append(line('muted', c.selectorHint));
+    if (c.stale) body.append(line('warn', '페이지 표시가 사라졌을 수 있음(새로고침·HMR·재활성화로 요소가 바뀜)'));
+    item.append(body, button('되돌리기', () => handlers.onRevertContent?.(c.id), disabled));
     list.append(item);
   }
   box.append(head, list);

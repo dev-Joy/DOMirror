@@ -2,8 +2,9 @@ import { createRequire } from 'node:module';
 import { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 import type { CommentStore } from './comment-store.js';
+import { ContentChangeStore } from './content-store.js';
 import { withProtectionWarning } from './protection.js';
-import { PendingChangeSchema, ScreenCommentSchema } from './schema.js';
+import { PendingChangeSchema, PendingContentChangeSchema, ScreenCommentSchema } from './schema.js';
 import type { ChangeStore } from './store.js';
 
 export const SERVER_NAME = 'domirror';
@@ -18,7 +19,11 @@ function jsonResult<T extends Record<string, unknown>>(value: T) {
 }
 
 /** `createMcpHandler`가 요청마다 호출하는 factory. 저장소는 바깥에서 공유한다. */
-export function createMcpFactory(store: ChangeStore, commentStore: CommentStore): () => McpServer {
+export function createMcpFactory(
+  store: ChangeStore,
+  commentStore: CommentStore,
+  contentStore: ContentChangeStore = new ContentChangeStore(),
+): () => McpServer {
   return () => {
     const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION });
 
@@ -32,7 +37,9 @@ export function createMcpFactory(store: ChangeStore, commentStore: CommentStore)
           'Changes whose source is in a protected area (shared component or design system source) carry a warning field; confirm with the user before editing the original.' +
           ' An optional instanceCount ({count, capped}) is how many instances of the same component were rendered on the page when the change was recorded — editing the shared component changes all of them; capped=true means the scan limit was reached (read as N+).' +
           ' An optional styleProps ({variant, size, className}) provides whitelisted style-conditional props context from the selected component so you can decide whether to edit only a specific prop branch.' +
-          ' An optional source.precision tells how the location was obtained: absent = build plugin location (exact); "exact" = React runtime location with a confirmed line; "line-unverified" = React runtime estimate whose line may be off by tens of lines — confirm by file, component name and selectorHint before editing.',
+          ' An optional token ({name, value}) indicates that after references a CSS custom property token (var(--name)) along with its resolved value at edit time — apply the token reference rather than hardcoding the literal resolved value.' +
+          ' An optional source.precision tells how the location was obtained: absent = build plugin location (exact); "exact" = React runtime location with a confirmed line; "line-unverified" = React runtime estimate whose line may be off by tens of lines — confirm by file, component name and selectorHint before editing.' +
+          ' For text edits and element removal changes, use list_pending_content_changes.',
         outputSchema: z.object({ changes: z.array(PendingChangeSchema) }),
         annotations: { readOnlyHint: true },
       },
@@ -78,6 +85,34 @@ export function createMcpFactory(store: ChangeStore, commentStore: CommentStore)
         annotations: { idempotentHint: true },
       },
       ({ ids }) => jsonResult(commentStore.markResolved(ids)),
+    );
+
+    server.registerTool(
+      'list_pending_content_changes',
+      {
+        title: 'List pending text and element removal changes',
+        description:
+          'Returns text edits (kind: "text") and element removal requests (kind: "remove") made in the browser that are not yet applied to source. ' +
+          'Text entries include before, after, and word-level diff; removal entries include tag and textPreview. ' +
+          'Text may come from JSX literals, props, constants, or i18n keys — inspect the source to decide where to apply the change. ' +
+          'Changes whose source is in a protected area carry a warning field; confirm with the user before editing the original.',
+        outputSchema: z.object({ changes: z.array(PendingContentChangeSchema) }),
+        annotations: { readOnlyHint: true },
+      },
+      () => jsonResult({ changes: contentStore.listPending().map(withProtectionWarning) }),
+    );
+
+    server.registerTool(
+      'mark_content_changes_applied',
+      {
+        title: 'Mark content changes as applied',
+        description:
+          'Marks the given content change ids as applied so they no longer appear in list_pending_content_changes.',
+        inputSchema: z.object({ ids: z.array(z.string()).min(1) }),
+        outputSchema: z.object({ applied: z.array(z.string()), notFound: z.array(z.string()) }),
+        annotations: { idempotentHint: true },
+      },
+      ({ ids }) => jsonResult(contentStore.markApplied(ids)),
     );
 
     return server;

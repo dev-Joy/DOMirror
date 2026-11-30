@@ -1,5 +1,7 @@
 import { formatSourceLocation, type ComponentRuntimeInfo, type InstanceCount } from '@domirror/shared';
 import { changeKey, originalValue, type LocalChange } from './change-log.js';
+import type { LocalContentChange } from './content-log.js';
+import { parseTokenRef } from './css-tokens.js';
 import { formatInstanceCount, formatRuntimeRef, ownerChainText, precisionSuffix } from './runtime-format.js';
 import type { Located } from './source-locator.js';
 
@@ -27,7 +29,7 @@ export interface PromptChange extends LocalChange {
 }
 
 export type PromptInput =
-  | { kind: 'changes'; changes: readonly PromptChange[] }
+  | { kind: 'changes'; changes: readonly PromptChange[]; contentChanges?: readonly LocalContentChange[] }
   | { kind: 'selection'; selection: PromptSelection };
 
 /** 프롬프트에 적는 위치 값. `LocalChange.source`와 같은 모양이다. */
@@ -80,20 +82,27 @@ function contextLines(props: string | undefined, instanceCount: InstanceCount | 
 
 /** props 줄이 있을 때만 자가 점검에 붙이는 항목(INT-012 FR-12, 문구 확정). */
 const PROPS_CHECK_ITEM = '- [ ] 변경 스타일이 props(variant·size·className 등) 조건부인지 확인하고 해당 분기만 수정할지 판단했다.';
+/** 토큰 변경이 1건 이상일 때만 자가 점검에 붙이는 항목(INT-018 FR-9). */
+const TOKEN_CHECK_ITEM = '- [ ] 토큰이 표기된 변경은 리터럴 해석값이 아니라 토큰(`var(--x)`)으로 소스에 반영했다.';
 
-/** 새 값: 값 삭제(빈 문자열)는 `(빈 값)`으로 표기한다(E-3). */
-function valueText(after: string): string {
-  return after.trim() === '' ? '(빈 값)' : inlineCode(after);
+/** 새 값: 값 삭제(빈 문자열)는 `(빈 값)`으로, 토큰 변경은 토큰 이름·해석값을 함께 표기한다(E-3·INT-018 FR-9). */
+function valueText(c: Pick<LocalChange, 'after' | 'token'>): string {
+  if (c.after.trim() === '') return '(빈 값)';
+  if (!c.token) return inlineCode(c.after);
+  const resolved = c.token.value.trim() ? inlineCode(c.token.value.trim()) : '(미정의)';
+  return `${inlineCode(c.after)} (토큰 ${inlineCode(c.token.name)}, 현재 해석값 ${resolved})`;
 }
 
-/** 이전 값: 작성 원문이 없으면 계산값에서 가져왔다는 표시를 덧붙인다(FR-5). */
+/** 이전 값: 작성 원문이 없으면 계산값 표시를, 순수 토큰 참조면 토큰 이름을 덧붙인다(FR-5·INT-018 FR-9). */
 function beforeText(c: LocalChange): string {
   const value = inlineCode(originalValue(c));
-  return c.before.authored === null ? `${value} (계산값)` : value;
+  if (c.before.authored === null) return `${value} (계산값)`;
+  const tokenName = parseTokenRef(c.before.authored);
+  return tokenName !== null ? `${value} (토큰 ${inlineCode(tokenName)})` : value;
 }
 
 /** 프롬프트 말미의 자가 점검·반영 확인 섹션. 항목이 있을 때만 붙인다(FR-1·FR-3, D-S1). */
-function changesFooter(count: number, propsCheck = false): string[] {
+function changesFooter(count: number, propsCheck = false, tokenCheck = false): string[] {
   return [
     '',
     '## 자가 점검',
@@ -101,6 +110,7 @@ function changesFooter(count: number, propsCheck = false): string[] {
     '- [ ] 각 항목의 새 값이 화면에 적용된 값(`after`)과 같다(`#fff`와 `rgb()`처럼 표기가 다른 값은 정규화해 비교).',
     '- [ ] 요청과 무관한 파일·포맷·네이밍 변경이 0건이다(`git diff`로 확인).',
     ...(propsCheck ? [PROPS_CHECK_ITEM] : []),
+    ...(tokenCheck ? [TOKEN_CHECK_ITEM] : []),
     '',
     '## 반영 확인',
     '- 브라우저 확인 도구가 있으면(예: chrome-devtools-mcp): 이 익스텐션이 설치되지 않은 별도 브라우저에서 위에 적힌 페이지 URL을 새로 열고, 각 항목 요소의 계산값을 `after`와 비교해 어긋난 항목을 보고해 주세요.',
@@ -126,7 +136,13 @@ function selectionFooter(propsCheck = false): string[] {
   ];
 }
 
-function changesPrompt(changes: readonly PromptChange[]): string {
+/** 텍스트 변경 시 출처 확인 안내(INT-019 FR-13). */
+const CONTENT_SOURCE_NOTE = '텍스트는 props·i18n 리소스·상수에서 올 수 있으므로 출처를 확인해 반영해 주세요.';
+
+function changesPrompt(
+  changes: readonly PromptChange[],
+  contentChanges: readonly LocalContentChange[] = [],
+): string {
   const lines = [
     '# 화면 스타일 변경 반영 요청',
     '',
@@ -135,21 +151,23 @@ function changesPrompt(changes: readonly PromptChange[]): string {
     '- 위치는 Vite 루트 기준 상대 경로(`파일:줄:열`)이며 요소 여는 태그 `<`를 가리킵니다.',
     '- 편집 후 소스가 바뀌어 줄이 어긋났을 수 있습니다. `요소`와 `이전 값`으로 대조한 뒤 반영하세요.',
   ];
+  const allSources = [...changes.map((c) => c.source), ...contentChanges.map((c) => c.source)];
   // 조건부 안내는 해당 항목이 있을 때만 넣는다(FR-6·AC-2).
-  if (changes.some((c) => c.source?.inherited === true)) {
+  if (allSources.some((s) => s?.inherited === true)) {
     lines.push('- `(조상 위치)`는 해당 요소에 위치 표시가 없어 가장 가까운 조상 요소의 위치를 적은 것입니다.');
   }
-  if (changes.some((c) => c.source === null)) {
+  if (allSources.some((s) => s === null)) {
     lines.push('- `위치 미확인` 항목은 `요소` 요약과 값으로 소스를 직접 찾아 주세요.');
   }
-  if (changes.some((c) => c.source?.precision !== undefined)) {
+  if (allSources.some((s) => s?.precision !== undefined)) {
     lines.push(
       '- `(React 런타임 위치)`·`(라인 미확인)` 항목은 빌드 플러그인 없이 React 런타임에서 얻은 위치입니다. `(라인 미확인)`은 줄이 수십 행 어긋날 수 있으니 파일·컴포넌트 이름과 `요소`로 확인한 뒤 반영하세요.',
     );
   }
-  const urls = new Set(changes.map((c) => c.pageUrl));
+  const allUrls = [...changes.map((c) => c.pageUrl), ...contentChanges.map((c) => c.pageUrl)];
+  const urls = new Set(allUrls);
   // 모두 같은 페이지면 머리에 1번만, 다르면 항목마다 적는다(FR-7).
-  const commonUrl = urls.size === 1 ? changes[0].pageUrl : null;
+  const commonUrl = urls.size === 1 ? allUrls[0] : null;
   if (commonUrl !== null) lines.push(`- 페이지: ${commonUrl}`);
 
   // 순서는 내역 순서를 따르고 병합·중복 제거를 하지 않는다(FR-2·E-8).
@@ -162,14 +180,54 @@ function changesPrompt(changes: readonly PromptChange[]): string {
       ...contextLines(c.props, c.instanceCount),
       `- 요소: ${inlineCode(c.selectorHint)}`,
       `- 이전 값: ${beforeText(c)}`,
-      `- 새 값: ${valueText(c.after)}`,
+      `- 새 값: ${valueText(c)}`,
     );
     if (c.stale) lines.push('- 주의: 페이지 표시가 바뀌었을 수 있음. 새로고침·HMR로 요소가 교체되었을 수 있습니다.');
     if (commonUrl === null) lines.push(`- 페이지: ${c.pageUrl}`);
   }
+
+  if (contentChanges.length > 0) {
+    lines.push('', '## 텍스트·요소 삭제 변경', '', CONTENT_SOURCE_NOTE);
+    for (const [index, c] of contentChanges.entries()) {
+      const loc = c.source ? where(c.source) : '(위치 없음)';
+      if (c.kind === 'text') {
+        lines.push(
+          '',
+          `### ${index + 1}. 텍스트 변경`,
+          `- 위치: ${loc}`,
+          ...componentLines(c.component, c.fallbackFrom),
+          `- 요소: ${inlineCode(c.selectorHint)}`,
+          `- 이전 텍스트: ${inlineCode(c.before)}`,
+          `- 새 텍스트: ${c.after.trim() === '' ? '(빈 값)' : inlineCode(c.after)}`,
+        );
+      } else {
+        const target = c.textPreview ? `<${c.tag}> "${c.textPreview}"` : `<${c.tag}>`;
+        lines.push(
+          '',
+          `### ${index + 1}. 요소 삭제`,
+          `- 위치: ${loc}`,
+          ...componentLines(c.component, c.fallbackFrom),
+          `- 요소: ${inlineCode(c.selectorHint)}`,
+          `- 삭제 대상: ${target}`,
+        );
+      }
+      if (c.stale) lines.push('- 주의: 페이지 표시가 바뀌었을 수 있음. 새로고침·HMR로 요소가 교체되었을 수 있습니다.');
+      if (commonUrl === null) lines.push(`- 페이지: ${c.pageUrl}`);
+    }
+  }
+
   // 자가 점검·반영 확인은 항목이 있을 때만 붙인다(FR-5·E-1).
   // props 줄이 1개 이상이면 props 조건부 자가 점검 항목을 1번만 붙인다(INT-012 FR-12·E-16).
-  if (changes.length > 0) lines.push(...changesFooter(changes.length, changes.some((c) => c.props !== undefined)));
+  const totalCount = changes.length + contentChanges.length;
+  if (totalCount > 0) {
+    lines.push(
+      ...changesFooter(
+        totalCount,
+        changes.some((c) => c.props !== undefined),
+        changes.some((c) => c.token !== undefined),
+      ),
+    );
+  }
   return lines.join('\n');
 }
 
@@ -196,26 +254,31 @@ function selectionPrompt(selection: PromptSelection): string {
 export function changesPromptInput(
   log: readonly LocalChange[],
   propsByKey: ReadonlyMap<string, string>,
+  contentLog: readonly LocalContentChange[] = [],
 ): PromptInput | null {
-  if (log.length === 0) return null;
+  if (log.length === 0 && contentLog.length === 0) return null;
   return {
     kind: 'changes',
     changes: log.map((c) => {
       const props = propsByKey.get(changeKey(c));
       return props === undefined ? c : { ...c, props };
     }),
+    ...(contentLog.length > 0 ? { contentChanges: contentLog } : {}),
   };
 }
 
 /** 복사 성공 상태 문구(FR-13). 위치 미확인 N건은 changes 모드에만 적는다. */
 export function copyStatusText(input: PromptInput): string {
   if (input.kind === 'selection') return '프롬프트를 복사했습니다: 선택 요소 위치';
-  const missing = input.changes.filter((c) => c.source === null).length;
-  return `프롬프트를 복사했습니다: 변경 ${input.changes.length}건(위치 미확인 ${missing}건)`;
+  const content = input.contentChanges ?? [];
+  const total = input.changes.length + content.length;
+  const missing =
+    input.changes.filter((c) => c.source === null).length + content.filter((c) => c.source === null).length;
+  return `프롬프트를 복사했습니다: 변경 ${total}건(위치 미확인 ${missing}건)`;
 }
 
 /** 한국어 마크다운 구현 프롬프트(FR-2~FR-7). 빈 내역이어도 머리만 돌려준다. */
 export function buildPrompt(input: PromptInput): string {
   if (input.kind === 'selection') return selectionPrompt(input.selection);
-  return changesPrompt(input.changes);
+  return changesPrompt(input.changes, input.contentChanges);
 }

@@ -1,6 +1,13 @@
-import { CHANGES_PATH, COMMENTS_PATH, type ScreenCommentInput, type StyleChangeInput } from '@domirror/shared';
+import {
+  CHANGES_PATH,
+  COMMENTS_PATH,
+  CONTENT_CHANGES_PATH,
+  type ContentChangeInput,
+  type ScreenCommentInput,
+  type StyleChangeInput,
+} from '@domirror/shared';
 import { describe, expect, it, vi } from 'vitest';
-import { isValidPort, postChanges, postComments } from '../src/relay.js';
+import { isValidPort, postChanges, postComments, postContentChanges, sendAllChanges } from '../src/relay.js';
 
 const change: StyleChangeInput = {
   id: 'chg-1',
@@ -162,5 +169,92 @@ describe('isValidPort', () => {
   it('1~65535 정수만 허용한다', () => {
     expect([1, 47321, 65535].every(isValidPort)).toBe(true);
     expect([0, 65536, 1.5, '47321', null, undefined].some(isValidPort)).toBe(false);
+  });
+});
+
+const contentChange: ContentChangeInput = {
+  id: 'cnt-1',
+  kind: 'text',
+  source: { file: 'src/App.tsx', line: 12, column: 5, inherited: false },
+  selectorHint: 'h1.title',
+  before: '기존 제목',
+  after: '새 제목',
+  diff: [
+    { op: 'delete', text: '기존' },
+    { op: 'insert', text: '새' },
+    { op: 'equal', text: ' 제목' },
+  ],
+  pageUrl: 'http://localhost:5173/',
+  createdAt: '2026-11-30T00:00:00.000Z',
+};
+
+describe('postContentChanges (INT-019 AC-7)', () => {
+  it('성공 시 accepted 수를 돌려주고 127.0.0.1:<port>/content-changes로 JSON POST한다', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(200, { accepted: 1, ids: ['cnt-1'] }));
+
+    await expect(postContentChanges(47321, [contentChange], fetchImpl)).resolves.toEqual({ ok: true, accepted: 1 });
+
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(url).toBe(`http://127.0.0.1:47321${CONTENT_CHANGES_PATH}`);
+    expect(init?.method).toBe('POST');
+    expect(init?.headers).toEqual({ 'Content-Type': 'application/json' });
+    expect(JSON.parse(init?.body as string)).toEqual({ changes: [contentChange] });
+  });
+});
+
+describe('sendAllChanges (INT-019 AC-7·E-6)', () => {
+  it('contentChanges가 없거나 비어 있으면 /content-changes를 호출하지 않고 기존 postChanges 결과를 그대로 돌려준다', async () => {
+    const fetchImpl = vi
+      .fn<typeof fetch>()
+      .mockImplementation(async () => jsonResponse(200, { accepted: 1, ids: ['chg-1'] }));
+
+    await expect(sendAllChanges(47321, [change], undefined, fetchImpl)).resolves.toEqual({ ok: true, accepted: 1 });
+    await expect(sendAllChanges(47321, [change], [], fetchImpl)).resolves.toEqual({ ok: true, accepted: 1 });
+
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    for (const [url] of fetchImpl.mock.calls) {
+      expect(url).toBe(`http://127.0.0.1:47321${CHANGES_PATH}`);
+    }
+  });
+
+  it('CSS 변경 없이 contentChanges만 있으면 /changes를 호출하지 않는다', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(200, { accepted: 1, ids: ['cnt-1'] }));
+
+    const result = await sendAllChanges(47321, [], [contentChange], fetchImpl);
+
+    expect(result).toEqual({ ok: true, accepted: 0, content: { ok: true, accepted: 1 } });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(fetchImpl.mock.calls[0]![0]).toBe(`http://127.0.0.1:47321${CONTENT_CHANGES_PATH}`);
+  });
+
+  it('둘 다 있으면 두 엔드포인트로 전송해 결과를 함께 돌려준다', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith(CHANGES_PATH)) return jsonResponse(200, { accepted: 1, ids: ['chg-1'] });
+      if (url.endsWith(CONTENT_CHANGES_PATH)) return jsonResponse(200, { accepted: 1, ids: ['cnt-1'] });
+      return new Response('not found', { status: 404 });
+    });
+
+    const result = await sendAllChanges(47321, [change], [contentChange], fetchImpl);
+
+    expect(result).toEqual({ ok: true, accepted: 1, content: { ok: true, accepted: 1 } });
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('구버전 서버(404) 등 부분 실패 시 CSS 성공과 콘텐츠 실패를 함께 돌려준다', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith(CHANGES_PATH)) return jsonResponse(200, { accepted: 1, ids: ['chg-1'] });
+      return new Response('Not Found', { status: 404 });
+    });
+
+    const result = await sendAllChanges(47321, [change], [contentChange], fetchImpl);
+
+    expect(result).toEqual({
+      ok: true,
+      accepted: 1,
+      content: { ok: false, error: '서버 오류 HTTP 404' },
+    });
   });
 });

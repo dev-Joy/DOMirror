@@ -1,6 +1,15 @@
 import { request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { CHANGES_PATH, COMMENTS_PATH, HEALTH_PATH, MCP_PATH, type ScreenCommentInput, type StyleChangeInput } from '@domirror/shared';
+import {
+  CHANGES_PATH,
+  COMMENTS_PATH,
+  CONTENT_CHANGES_PATH,
+  HEALTH_PATH,
+  MCP_PATH,
+  type ContentChangeInput,
+  type ScreenCommentInput,
+  type StyleChangeInput,
+} from '@domirror/shared';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CommentStore } from '../src/comment-store.js';
@@ -37,6 +46,10 @@ function postChanges(body: string, headers: Record<string, string> = {}): Promis
 
 function postComments(body: string, headers: Record<string, string> = {}): Promise<RawResponse> {
   return raw({ method: 'POST', path: COMMENTS_PATH, headers: { 'Content-Type': 'application/json', ...headers }, body });
+}
+
+function postContentChanges(body: string, headers: Record<string, string> = {}): Promise<RawResponse> {
+  return raw({ method: 'POST', path: CONTENT_CHANGES_PATH, headers: { 'Content-Type': 'application/json', ...headers }, body });
 }
 
 /** 확장 프로그램 Origin(`origin.ts` 규칙상 허용되는 값). */
@@ -101,8 +114,10 @@ describe('domirror server (HTTP + MCP)', () => {
       expect(tools.tools.map((t) => t.name).sort()).toEqual([
         'list_comments',
         'list_pending_changes',
+        'list_pending_content_changes',
         'mark_changes_applied',
         'mark_comments_resolved',
+        'mark_content_changes_applied',
       ]);
 
       const listed = await client.callTool({ name: 'list_pending_changes', arguments: {} });
@@ -415,6 +430,152 @@ describe('domirror server (HTTP + MCP)', () => {
         name: 'mark_changes_applied',
         arguments: { ids: ['chg-sp-full', 'chg-sp-mixed', 'chg-sp-legacy'] },
       });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('token 선택 필드: 정상·빈 해석값·미포함 하위호환 200, 비정상 4종 400 (INT-018 AC-7)', async () => {
+    const withToken: StyleChangeInput = {
+      ...change,
+      id: 'chg-tok-ok',
+      property: 'background-color',
+      after: 'var(--color-primary)',
+      token: { name: '--color-primary', value: '#3b82f6' },
+    };
+    const withEmptyValue: StyleChangeInput = {
+      ...change,
+      id: 'chg-tok-empty',
+      property: 'color',
+      after: 'var(--missing, #fff)',
+      token: { name: '--missing', value: '' },
+    };
+    const legacy: StyleChangeInput = {
+      ...change,
+      id: 'chg-tok-legacy',
+      property: 'margin-top',
+    };
+
+    const posted = await postChanges(JSON.stringify({ changes: [withToken, withEmptyValue, legacy] }), {
+      Origin: EXTENSION_ORIGIN,
+    });
+    expect(posted.status).toBe(200);
+
+    // 접두 없음, 공백/특수문자 포함, name 201자, value 201자는 400으로 거부한다.
+    const invalidCases = [
+      { ...change, id: 'chg-tok-noprefix', token: { name: 'color', value: '#fff' } },
+      { ...change, id: 'chg-tok-badchar', token: { name: '--bad name', value: '#fff' } },
+      { ...change, id: 'chg-tok-longname', token: { name: `--${'a'.repeat(199)}`, value: '#fff' } },
+      { ...change, id: 'chg-tok-longval', token: { name: '--ok', value: 'x'.repeat(201) } },
+    ];
+    for (const invalid of invalidCases) {
+      expect((await postChanges(JSON.stringify({ changes: [invalid] }), { Origin: EXTENSION_ORIGIN })).status).toBe(400);
+    }
+
+    const client = new Client({ name: 'domirror-test', version: '0.0.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}${MCP_PATH}`)));
+    try {
+      const listed = await client.callTool({ name: 'list_pending_changes', arguments: {} });
+      expect(listed.isError).not.toBe(true);
+      const pending = (listed.structuredContent as { changes: { id: string; token?: unknown }[] }).changes;
+      expect(pending.find((c) => c.id === 'chg-tok-ok')?.token).toEqual({ name: '--color-primary', value: '#3b82f6' });
+      expect(pending.find((c) => c.id === 'chg-tok-empty')?.token).toEqual({ name: '--missing', value: '' });
+      expect(pending.find((c) => c.id === 'chg-tok-legacy')).not.toHaveProperty('token');
+
+      await client.callTool({
+        name: 'mark_changes_applied',
+        arguments: { ids: ['chg-tok-ok', 'chg-tok-empty', 'chg-tok-legacy'] },
+      });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('POST /content-changes 검증: 유효 text·remove 200, kind 누락·미지 kind·2000자 초과 400 (INT-019 AC-8)', async () => {
+    const textItem: ContentChangeInput = {
+      id: 'cnt-txt-1',
+      kind: 'text',
+      source: { file: 'src/App.tsx', line: 12, column: 7, inherited: false },
+      selectorHint: 'button.cta',
+      before: '지금 시작하기',
+      after: '무료로 시작하기',
+      diff: [
+        { op: 'delete', text: '지금' },
+        { op: 'insert', text: '무료로' },
+        { op: 'equal', text: ' 시작하기' },
+      ],
+      pageUrl: 'http://localhost:5173/',
+      createdAt: '2026-11-29T00:00:00.000Z',
+    };
+    const removeItem: ContentChangeInput = {
+      id: 'cnt-rm-1',
+      kind: 'remove',
+      source: { file: 'src/components/Banner.tsx', line: 5, column: 3, inherited: false, protected: true },
+      selectorHint: 'p.notice',
+      tag: 'p',
+      textPreview: '점검 안내',
+      pageUrl: 'http://localhost:5173/',
+      createdAt: '2026-11-29T00:00:00.000Z',
+    };
+
+    const ok = await postContentChanges(JSON.stringify({ changes: [textItem, removeItem] }), { Origin: EXTENSION_ORIGIN });
+    expect(ok.status).toBe(200);
+    expect(JSON.parse(ok.body)).toEqual({ accepted: 2, ids: ['cnt-txt-1', 'cnt-rm-1'] });
+
+    // kind 누락, 알 수 없는 kind, 2000자 초과, textPreview 80자 초과 → 400
+    const { kind: _omitted, ...missingKind } = textItem;
+    const invalidCases = [
+      missingKind,
+      { ...textItem, id: 'cnt-bad-kind', kind: 'move' },
+      { ...textItem, id: 'cnt-long-after', after: 'x'.repeat(2001) },
+      { ...textItem, id: 'cnt-long-before', before: 'x'.repeat(2001) },
+      { ...removeItem, id: 'cnt-long-preview', textPreview: 'x'.repeat(81) },
+    ];
+    for (const invalid of invalidCases) {
+      expect((await postContentChanges(JSON.stringify({ changes: [invalid] }), { Origin: EXTENSION_ORIGIN })).status).toBe(400);
+    }
+
+    // AC-9: list_pending_content_changes 보호 경고 + mark_content_changes_applied 멱등 + AC-10 list_pending_changes 격리
+    const client = new Client({ name: 'domirror-test', version: '0.0.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}${MCP_PATH}`)));
+    try {
+      // AC-10: list_pending_changes에는 콘텐츠 항목이 섞이지 않고, 신규 필드(kind 등)가 0건이다.
+      const styleListed = await client.callTool({ name: 'list_pending_changes', arguments: {} });
+      expect(styleListed.isError).not.toBe(true);
+      const stylePending = (styleListed.structuredContent as { changes: Record<string, unknown>[] }).changes;
+      expect(stylePending).toEqual([]);
+
+      const listed = await client.callTool({ name: 'list_pending_content_changes', arguments: {} });
+      expect(listed.isError).not.toBe(true);
+      const pending = (listed.structuredContent as { changes: (ContentChangeInput & { status: string; warning?: unknown })[] }).changes;
+      expect(pending).toHaveLength(2);
+      expect(pending.find((c) => c.id === 'cnt-txt-1')).toMatchObject({ ...textItem, status: 'pending' });
+      expect(pending.find((c) => c.id === 'cnt-txt-1')).not.toHaveProperty('warning');
+      expect(pending.find((c) => c.id === 'cnt-rm-1')).toMatchObject({
+        ...removeItem,
+        status: 'pending',
+        warning: { code: 'protected-area', reason: 'pattern' },
+      });
+
+      const marked = await client.callTool({
+        name: 'mark_content_changes_applied',
+        arguments: { ids: ['cnt-txt-1', 'cnt-rm-1', 'missing-id'] },
+      });
+      expect(marked.structuredContent).toEqual({ applied: ['cnt-txt-1', 'cnt-rm-1'], notFound: ['missing-id'] });
+
+      // 멱등성: 이미 applied인 id를 다시 전달해도 applied로 보고한다.
+      const markedAgain = await client.callTool({
+        name: 'mark_content_changes_applied',
+        arguments: { ids: ['cnt-txt-1'] },
+      });
+      expect(markedAgain.structuredContent).toEqual({ applied: ['cnt-txt-1'], notFound: [] });
+
+      // 빈 배열은 스키마 위반(min 1)
+      const empty = await client.callTool({ name: 'mark_content_changes_applied', arguments: { ids: [] } });
+      expect(empty.isError).toBe(true);
+
+      const relisted = await client.callTool({ name: 'list_pending_content_changes', arguments: {} });
+      expect(relisted.structuredContent).toEqual({ changes: [] });
     } finally {
       await client.close();
     }

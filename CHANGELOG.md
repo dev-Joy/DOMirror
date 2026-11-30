@@ -2,6 +2,19 @@
 
 이 파일은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따르며, `z_skill_git_commit`이 `main`/`master` 커밋 시 버전과 함께 자동 갱신합니다.
 
+## [0.1.75] - 2026-11-30
+
+### Added
+
+- 화면 텍스트 직접 편집 및 단어 단위 diff(`wordDiff`) 미리보기·되돌리기·변경 내역 기록 기능 추가 (INT-019)
+- 요소 삭제(인라인 `display: none !important` 숨김 미리보기) 및 CSS `display` 편집 공존·되돌리기 지원 추가 (INT-019)
+- 콘텐츠 변경 전용 계약(`ContentChange`·`POST /content-changes`·`ContentChangeStore`·MCP `list_pending_content_changes`/`mark_content_changes_applied`) 및 AI 프롬프트 `## 텍스트·요소 삭제 변경` 절 추가 (INT-019)
+- CSS 변수 디자인 토큰 감지·피커 및 토큰 기반 변경 내역(`StyleChange.token`) 전달 기능 추가 (INT-018)
+
+### Changed
+
+- 확장 저장소(`domirror:content-changes:${origin}`)·다중 탭 동기화(`ChangeSync` 제네릭화)·병렬 전송(`sendAllChanges`, 부분 실패 처리) 및 `README.md` MCP 도구·사용법·알려진 한계 갱신
+
 ## [0.1.74] - 2026-11-30
 
 ### Added

@@ -181,7 +181,7 @@ function mediaMatches(media: MediaList): boolean {
   return media.length === 0 || window.matchMedia(media.mediaText).matches;
 }
 
-function readRules(owner: { readonly cssRules: CSSRuleList }): CSSRuleList | null {
+export function readRules<T extends ArrayLike<unknown>>(owner: { readonly cssRules: T }): T | null {
   try {
     return owner.cssRules;
   } catch {
@@ -190,19 +190,40 @@ function readRules(owner: { readonly cssRules: CSSRuleList }): CSSRuleList | nul
   }
 }
 
-/** 문서의 스타일시트에서 `el`과 일치하고 `property`를 선언한 규칙을 문서 순서로 모은다. */
-function collectRuleDeclarations(el: Element, property: string): Declaration[] {
-  const found: Declaration[] = [];
+/** 문서의 스타일시트를 1회 순회해 `el`과 일치하고 요청 속성을 선언한 규칙을 속성별·문서 순서로 모은다(INT-018 FR-5·NFR-2). */
+function collectRulesForProperties(el: Element, properties: readonly string[]): Map<string, Declaration[]> {
+  const byProp = new Map<string, Declaration[]>(properties.map((p) => [p, []]));
+  if (byProp.size === 0) return byProp;
+  const targets = [...byProp.keys()];
   let order = 0;
 
   const visit = (rules: CSSRuleList | null): void => {
     if (!rules) return;
     for (const rule of rules) {
       if (rule instanceof CSSStyleRule) {
-        const value = rule.style.getPropertyValue(property).trim();
-        if (!value) continue;
+        const matched: { property: string; value: string; important: boolean }[] = [];
+        for (const property of targets) {
+          const value = rule.style.getPropertyValue(property).trim();
+          if (!value) continue;
+          matched.push({
+            property,
+            value,
+            important: rule.style.getPropertyPriority(property) === 'important',
+          });
+        }
+        if (matched.length === 0) continue;
         const s = matchedSpecificity(el, rule.selectorText);
-        if (s) found.push({ value, important: rule.style.getPropertyPriority(property) === 'important', inline: false, specificity: s, order: order++ });
+        if (!s) continue;
+        const currentOrder = order++;
+        for (const item of matched) {
+          byProp.get(item.property)!.push({
+            value: item.value,
+            important: item.important,
+            inline: false,
+            specificity: s,
+            order: currentOrder,
+          });
+        }
       } else if (rule instanceof CSSMediaRule) {
         if (mediaMatches(rule.media)) visit(readRules(rule));
       } else if (rule instanceof CSSSupportsRule) {
@@ -221,26 +242,36 @@ function collectRuleDeclarations(el: Element, property: string): Declaration[] {
     if (sheet.disabled || !mediaMatches(sheet.media)) continue;
     visit(readRules(sheet));
   }
-  return found;
+  return byProp;
+}
+
+/** 여러 속성의 작성 원문(authored)을 스타일시트 1회 순회로 일괄 조회한다(INT-018 FR-5·NFR-2). */
+export function readAuthoredMap(el: Element, properties: readonly string[]): Record<string, string | null> {
+  const byProp = collectRulesForProperties(el, properties);
+  const inlineStyled = el instanceof HTMLElement || el instanceof SVGElement ? el.style : null;
+  const result: Record<string, string | null> = {};
+  for (const [property, declarations] of byProp) {
+    if (inlineStyled) {
+      const value = inlineStyled.getPropertyValue(property).trim();
+      if (value) {
+        declarations.push({
+          value,
+          important: inlineStyled.getPropertyPriority(property) === 'important',
+          inline: true,
+          specificity: ZERO,
+          order: Number.MAX_SAFE_INTEGER,
+        });
+      }
+    }
+    result[property] = pickAuthored(declarations);
+  }
+  return result;
 }
 
 /** 편집 전 값. 인라인 → 매칭 CSSStyleRule → getComputedStyle 순(S-16). */
 export function readBefore(el: Element, property: string): BeforeValue {
-  const declarations = collectRuleDeclarations(el, property);
-  if (el instanceof HTMLElement || el instanceof SVGElement) {
-    const value = el.style.getPropertyValue(property).trim();
-    if (value) {
-      declarations.push({
-        value,
-        important: el.style.getPropertyPriority(property) === 'important',
-        inline: true,
-        specificity: ZERO,
-        order: Number.MAX_SAFE_INTEGER,
-      });
-    }
-  }
   return {
-    authored: pickAuthored(declarations),
+    authored: readAuthoredMap(el, [property])[property] ?? null,
     computed: getComputedStyle(el).getPropertyValue(property).trim(),
   };
 }

@@ -30,6 +30,12 @@ export interface StyleWhitelistProps {
   className?: string;
 }
 
+/** 적용한 CSS 사용자 정의 속성(디자인 토큰)과 기록 시점 선택 요소 문맥의 해석값(INT-018). */
+export interface StyleToken {
+  name: string;
+  value: string;
+}
+
 export interface StyleChange {
   id: string;
   source: {
@@ -51,6 +57,8 @@ export interface StyleChange {
   instanceCount?: InstanceCount;
   /** 변경 기록 시점의 스타일 조건부 화이트리스트 props(선택, INT-016). */
   styleProps?: StyleWhitelistProps;
+  /** 적용한 디자인 토큰 이름과 기록 시점 선택 요소 문맥의 해석값(선택, INT-018). */
+  token?: StyleToken;
   status: 'pending' | 'applied';
 }
 
@@ -83,11 +91,53 @@ export type ContentToWorkerMessage = {
   type: 'domirror:send';
   port: number;
   changes: StyleChangeInput[];
+  contentChanges?: ContentChangeInput[];
 };
 
 export type WorkerToContentMessage = { type: 'domirror:toggle' };
 
 export type SendResult = { ok: true; accepted: number } | { ok: false; error: string };
+
+export type SendChangesResult = SendResult & { content?: SendResult };
+
+export type ContentChangeKind = 'text' | 'remove';
+
+export interface WordDiffPart {
+  op: 'equal' | 'insert' | 'delete';
+  text: string;
+}
+
+interface ContentChangeBase {
+  id: string;
+  source: StyleChange['source'];
+  selectorHint: string;
+  pageUrl: string;
+  createdAt: string;
+  status: 'pending' | 'applied';
+}
+
+export interface TextContentChange extends ContentChangeBase {
+  kind: 'text';
+  before: string;
+  after: string;
+  diff: WordDiffPart[];
+}
+
+export interface RemoveContentChange extends ContentChangeBase {
+  kind: 'remove';
+  tag: string;
+  textPreview: string;
+}
+
+export type ContentChange = TextContentChange | RemoveContentChange;
+
+export type ContentChangeInput = Omit<TextContentChange, 'status'> | Omit<RemoveContentChange, 'status'>;
+
+export type PendingContentChange = ContentChange & { warning?: ProtectedAreaWarning };
+
+export interface PostContentChangesRequest {
+  changes: ContentChangeInput[];
+}
 
 /** 화면 위 코멘트. 서버 메모리 보관 항목. */
 export interface ScreenComment {

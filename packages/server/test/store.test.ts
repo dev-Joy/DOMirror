@@ -54,4 +54,14 @@ describe('ChangeStore', () => {
     expect(store.markApplied(['a', 'a'])).toEqual({ applied: ['a'], notFound: [] });
     expect(store.pendingCount()).toBe(0);
   });
+
+  it('token 필드는 upsert 시 보존되고, token 없는 같은 id로 덮어쓰면 제거된다 (INT-018 AC-7)', () => {
+    const store = new ChangeStore();
+    store.upsert([{ ...change('a', 'var(--space-4)'), token: { name: '--space-4', value: '16px' } }]);
+    expect(store.listPending()[0]?.token).toEqual({ name: '--space-4', value: '16px' });
+
+    store.upsert([change('a', '24px')]);
+    expect(store.listPending()[0]?.after).toBe('24px');
+    expect(store.listPending()[0]).not.toHaveProperty('token');
+  });
 });
