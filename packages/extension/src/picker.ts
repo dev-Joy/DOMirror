@@ -15,6 +15,8 @@ export interface PickerOptions {
   onBlocked(reason: BlockedReason): void;
   /** Alt+클릭을 일반 선택 대신 처리하려면 true를 돌려준다(간격 보기 기준 요소 고정, FR-11). */
   onAltPick?(el: Element): boolean;
+  /** Shift/Meta/Ctrl + 클릭 시 호출된다(다중 선택 토글, INT-021 FR-1). 미지정이면 일반 onPick으로 처리한다. */
+  onMultiPick?(el: Element): void;
 }
 
 export interface Picker {
@@ -81,7 +83,7 @@ function blockedReason(event: Event, target: Element): BlockedReason | null {
 }
 
 export function createPicker(onPick: (el: Element) => void, options: PickerOptions): Picker {
-  const { overlayRoot, isOwn, onBlocked, onAltPick } = options;
+  const { overlayRoot, isOwn, onBlocked, onAltPick, onMultiPick } = options;
   let outline: HTMLDivElement | null = null;
   let label: HTMLDivElement | null = null;
   let hovered: Element | null = null;
@@ -166,6 +168,7 @@ export function createPicker(onPick: (el: Element) => void, options: PickerOptio
     if (event.altKey && onAltPick?.(event.target)) return;
     const reason = blockedReason(event, event.target);
     if (reason) onBlocked(reason);
+    else if ((event.shiftKey || event.metaKey || event.ctrlKey) && onMultiPick) onMultiPick(event.target);
     else onPick(event.target);
   };
 

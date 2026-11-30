@@ -1,5 +1,6 @@
 import {
   DEFAULT_PORT,
+  DOMIRROR_ATTR,
   formatSourceLocation,
   type ContentChangeInput,
   type ContentToWorkerCommentsMessage,
@@ -52,6 +53,17 @@ import { createExplodedView, EXPLODED_VIEW_CSS, type ExplodedView } from './expl
 import { collectDomFallbackLayers } from './layer-collect.js';
 import { normalizeLayerSnapshot } from './layer-model.js';
 import {
+  canSelectMatching,
+  emptySelection,
+  matchKey,
+  MAX_MULTI_SELECT,
+  pruneSelection,
+  replaceSelection,
+  singleSelection,
+  toggleSelection,
+  type MultiSelection,
+} from './multi-select.js';
+import {
   blockedMessage,
   createSelectionHighlight,
   EDITOR_CSS,
@@ -63,7 +75,7 @@ import {
   type SelectionHighlight,
 } from './panel.js';
 import { createMeasureOverlay, MEASURE_CSS, type MeasureOverlay } from './overlay.js';
-import { createPicker, PICKER_CSS, type BlockedReason, type Picker } from './picker.js';
+import { createPicker, elementBlockedReason, PICKER_CSS, type BlockedReason, type Picker } from './picker.js';
 import { buildPrompt, changesPromptInput, copyStatusText, type PromptInput } from './prompt.js';
 import { EDITABLE_PROPERTIES } from './properties.js';
 import {
@@ -93,7 +105,7 @@ import {
   type RuntimeBridgeResult,
   type RuntimeExtras,
 } from './runtime-bridge.js';
-import { countSameSource, locate, locateComponent, selectorHint } from './source-locator.js';
+import { countSameSource, locate, locateComponent, sameSourceSelector, selectorHint } from './source-locator.js';
 import { normalizeRoot, toProjectPath } from './source-path.js';
 import {
   loadComments,
@@ -722,6 +734,10 @@ class EditSession {
   /** 저장을 순서대로 실행한다(전송 시작·끝 상태가 연달아 저장된다). */
   #saveQueue: Promise<void> = Promise.resolve();
   #selected: Element | null = null;
+  /** 다중 선택 집합(INT-021). `#selected`는 항상 `#multi.anchor`와 일치한다. */
+  #multi: MultiSelection<Element> = emptySelection();
+  /** 다중 선택 상한 초과 안내 문구(패널 위치 영역에 표시). */
+  #multiNotice: string | undefined = undefined;
   /** 플러그인 위치가 없는 요소의 런타임 정보(FR-2). 플러그인 위치가 있으면 항상 null(FR-6). */
   #runtime: RuntimeBridgeResult | null = null;
   /** `#runtime`을 얻은 요소. 선택이 바뀌면 무효다. */
@@ -860,6 +876,8 @@ class EditSession {
 
   select(el: Element): void {
     this.#selected = el;
+    this.#multi = singleSelection(el);
+    this.#multiNotice = undefined;
     this.#highlight.set(el);
     this.#livePoll.stop();
     this.#resetRuntime();
@@ -879,6 +897,8 @@ class EditSession {
       return;
     }
     this.#selected = null;
+    this.#multi = emptySelection();
+    this.#multiNotice = undefined;
     this.#highlight.set(null);
     this.#livePoll.stop();
     this.#resetRuntime();
@@ -887,6 +907,100 @@ class EditSession {
     this.#renderEditor();
     this.#renderCommentForm();
     this.#panel.refreshCopy();
+  }
+
+  /** 수식키(Shift/Cmd/Ctrl)+클릭 다중 선택 토글(INT-021 FR-1·FR-2·FR-4). */
+  toggle(el: Element): void {
+    const prevAnchor = this.#selected;
+    const cleaned = pruneSelection(this.#multi, (item) => item.isConnected);
+    const result = toggleSelection(cleaned, el, MAX_MULTI_SELECT);
+    if (result.kind === 'limit') {
+      this.#multi = result.selection;
+      this.#multiNotice = `최대 ${MAX_MULTI_SELECT}개까지 선택할 수 있습니다.`;
+      this.#panel.setStatus('info', this.#multiNotice);
+      this.#highlight.setMany(this.#multi.items, this.#multi.anchor);
+      this.#renderSelection();
+      return;
+    }
+    this.#multi = result.selection;
+    this.#multiNotice = undefined;
+    this.#syncMultiChange(prevAnchor);
+  }
+
+  /** 기준 요소와 같은 종류의 요소를 문서에서 모두 선택한다(INT-021 FR-3·FR-4·E-9). */
+  selectMatching(): void {
+    const anchor = this.#selected;
+    if (!anchor || !anchor.isConnected) {
+      this.#panel.setStatus('error', '선택한 요소가 페이지에서 사라졌습니다. 다시 선택하세요.');
+      return;
+    }
+    const sourceAttr = anchor.getAttribute(DOMIRROR_ATTR);
+    const anchorClasses = Array.from(anchor.classList);
+    if (!canSelectMatching(anchorClasses, sourceAttr)) {
+      this.#panel.setStatus('info', '소스 위치나 클래스가 없는 요소에서는 같은 요소 모두 선택을 사용할 수 없습니다.');
+      return;
+    }
+    const trimmedSource = sourceAttr?.trim() ?? '';
+    let candidates: Element[];
+    if (trimmedSource) {
+      candidates = Array.from(document.querySelectorAll(sameSourceSelector(trimmedSource)));
+    } else {
+      const key = matchKey(anchor.tagName, anchorClasses, null);
+      candidates = Array.from(document.querySelectorAll(anchor.tagName)).filter(
+        (el) => matchKey(el.tagName, Array.from(el.classList), el.getAttribute(DOMIRROR_ATTR)) === key,
+      );
+    }
+    const filtered = candidates.filter(
+      (el) => el.isConnected && !this.#panel.host.contains(el) && elementBlockedReason(el, document) === null,
+    );
+    const { selection, total } = replaceSelection(anchor, filtered, MAX_MULTI_SELECT);
+    this.#multi = selection;
+    if (total > MAX_MULTI_SELECT) {
+      this.#multiNotice = `${total}개 중 ${MAX_MULTI_SELECT}개 선택`;
+      this.#panel.setStatus('info', `${this.#multiNotice} (최대 ${MAX_MULTI_SELECT}개)`);
+    } else {
+      this.#multiNotice = undefined;
+      this.#panel.setStatus('info', `같은 요소 ${selection.items.length}개 선택됨`);
+    }
+    this.#highlight.setMany(this.#multi.items, this.#multi.anchor);
+    this.#renderSelection();
+  }
+
+  /** 다중 선택 집합을 모두 비운다(INT-021 FR-7). */
+  clearMulti(): void {
+    const prevAnchor = this.#selected;
+    this.#multi = emptySelection();
+    this.#multiNotice = undefined;
+    this.#syncMultiChange(prevAnchor);
+  }
+
+  /** `#multi` 변경 후 `#selected`·강조·패널 UI를 동기화한다. */
+  #syncMultiChange(prevAnchor: Element | null): void {
+    const nextAnchor = this.#multi.anchor;
+    this.#selected = nextAnchor;
+    this.#highlight.setMany(this.#multi.items, nextAnchor);
+    if (!nextAnchor) {
+      this.#livePoll.stop();
+      this.#resetRuntime();
+      renderLocation(this.#panel.locationSlot, { kind: 'idle' });
+      this.#renderPropsInspector(true);
+      this.#renderEditor();
+      this.#renderCommentForm();
+      this.#panel.refreshCopy();
+      return;
+    }
+    if (nextAnchor !== prevAnchor) {
+      this.#livePoll.stop();
+      this.#resetRuntime();
+      this.#renderSelection();
+      this.#renderPropsInspector(true);
+      this.#renderEditor();
+      this.#renderCommentForm();
+      this.#panel.refreshCopy();
+      void this.#loadRuntime(nextAnchor, this.#runtimeSeq, { syncTree: true });
+      return;
+    }
+    this.#renderSelection();
   }
 
   /** 선택이 바뀌면 이전 런타임 정보와 진행 중 요청을 무효화한다. */
@@ -957,16 +1071,29 @@ class EditSession {
     const component = locateComponent(el);
     const sameSource = located ? countSameSource(formatSourceLocation(located.location)) : 0;
     const hasPropsTree = this.#runtimeEl === el && this.#runtime?.propsTree !== undefined;
-    renderLocation(this.#panel.locationSlot, {
-      kind: 'selected',
-      hint: selectorHint(el),
-      located,
-      sameSource,
-      component,
-      runtime: located ? null : this.#runtime,
-      hasPropsTree,
-      ...this.#runtimeExtras(el),
-    });
+    const multi = {
+      count: this.#multi.items.length,
+      canSelectMatching: canSelectMatching(Array.from(el.classList), el.getAttribute(DOMIRROR_ATTR)),
+      ...(this.#multiNotice !== undefined ? { notice: this.#multiNotice } : {}),
+    };
+    renderLocation(
+      this.#panel.locationSlot,
+      {
+        kind: 'selected',
+        hint: selectorHint(el),
+        located,
+        sameSource,
+        component,
+        runtime: located ? null : this.#runtime,
+        hasPropsTree,
+        ...this.#runtimeExtras(el),
+        multi,
+      },
+      {
+        onSelectMatching: () => this.selectMatching(),
+        onClearMulti: () => this.clearMulti(),
+      },
+    );
   }
 
   /** 현재 선택에 유효한 런타임 정보(없으면 null). */
@@ -1129,61 +1256,74 @@ class EditSession {
       this.#renderEditor();
       return;
     }
-    const el = this.#selected;
+    const prevAnchor = this.#selected;
+    const pruned = pruneSelection(this.#multi, (item) => item.isConnected);
+    if (pruned !== this.#multi) {
+      this.#multi = pruned;
+      this.#multiNotice = undefined;
+      this.#syncMultiChange(prevAnchor);
+    }
+    if (this.#multi.items.length === 0) {
+      if (prevAnchor) {
+        this.#panel.setStatus('error', '선택한 요소가 페이지에서 사라졌습니다. 다시 선택하세요.');
+      }
+      return;
+    }
     const value = raw.trim();
-    if (!el) return;
-    if (!el.isConnected) {
-      this.#panel.setStatus('error', '선택한 요소가 페이지에서 사라졌습니다. 다시 선택하세요.');
-      return;
-    }
-    if (!isStyled(el)) {
-      this.#panel.setStatus('error', '이 요소는 스타일을 편집할 수 없습니다.');
-      return;
-    }
     if (!value || !CSS.supports(property, value)) {
       this.#panel.setStatus('error', `올바르지 않은 값: ${property}: ${value || '(빈 값)'}`);
       this.#renderEditor();
       return;
     }
-    const tokenName = parseTokenRef(value);
-    const token =
-      tokenName !== null
-        ? { name: tokenName, value: getComputedStyle(el).getPropertyValue(tokenName).trim().slice(0, TOKEN_VALUE_MAX) }
-        : undefined;
-    const { source, component, fallbackFrom } = this.#resolveChangeSource(el);
-    const extras = this.#runtimeExtras(el);
-    const styleProps = this.#runtimeEl === el ? this.#runtime?.styleProps : undefined;
-    // E-7: 삭제 숨김(`display: none !important`)이 적용된 요소의 display 편집 시
-    // readBefore·AppliedStyles가 실제 원본을 기록하도록 일시 해제한 뒤 편집 직후 숨김을 재적용한다.
-    const suspendedRemove = property === 'display' && this.#contentTracker.suspendRemove(el as ContentElement);
-    let change: LocalChange;
-    let next: LocalChange[];
-    try {
-      change = {
-        id: newId(),
-        source,
-        /** 프롬프트에만 쓰는 로컬 전용 값이다(전송 시 `sendable`이 뺀다, FR-10·NFR-2). */
-        ...(component ? { component } : {}),
-        ...(fallbackFrom ? { fallbackFrom } : {}),
-        ...(extras.instanceCount ? { instanceCount: extras.instanceCount } : {}),
-        ...(styleProps ? { styleProps } : {}),
-        ...(token ? { token } : {}),
-        selectorHint: selectorHint(el),
-        property,
-        // 적용 전에 읽는다(이 요소의 원래 값 판정에도 쓴다). 같은 key의 연속 편집이면 recordChange가 최초 값을 유지한다.
-        before: readBefore(el, property),
-        after: value,
-        pageUrl: location.href,
-        createdAt: new Date().toISOString(),
-        stale: false,
-      };
-      // 요소가 자기 원래 값으로 돌아오면 그 요소만 원복하고, 모든 요소가 원래 값이면 항목을 지운다(D-2).
-      next = this.#tracker.edit(this.#log, el, change);
-    } finally {
-      if (suspendedRemove) this.#contentTracker.reapplyRemove(el as ContentElement);
+    const targets = this.#multi.items.filter((item): item is HTMLElement | SVGElement => item.isConnected && isStyled(item));
+    if (targets.length === 0) {
+      this.#panel.setStatus('error', '이 요소는 스타일을 편집할 수 없습니다.');
+      return;
     }
-    this.#panel.setStatus('info', `${property}: ${value} 적용`);
-    if (extras.props !== undefined) this.#changeProps.set(changeKey(change), extras.props);
+    const tokenName = parseTokenRef(value);
+    let next = this.#log;
+    for (const target of targets) {
+      const token =
+        tokenName !== null
+          ? { name: tokenName, value: getComputedStyle(target).getPropertyValue(tokenName).trim().slice(0, TOKEN_VALUE_MAX) }
+          : undefined;
+      const { source, component, fallbackFrom } = this.#resolveChangeSource(target);
+      const extras = this.#runtimeExtras(target);
+      const styleProps = this.#runtimeEl === target ? this.#runtime?.styleProps : undefined;
+      // E-7: 삭제 숨김(`display: none !important`)이 적용된 요소의 display 편집 시
+      // readBefore·AppliedStyles가 실제 원본을 기록하도록 일시 해제한 뒤 편집 직후 숨김을 재적용한다.
+      const suspendedRemove = property === 'display' && this.#contentTracker.suspendRemove(target as ContentElement);
+      let change: LocalChange;
+      try {
+        change = {
+          id: newId(),
+          source,
+          /** 프롬프트에만 쓰는 로컬 전용 값이다(전송 시 `sendable`이 뺀다, FR-10·NFR-2). */
+          ...(component ? { component } : {}),
+          ...(fallbackFrom ? { fallbackFrom } : {}),
+          ...(extras.instanceCount ? { instanceCount: extras.instanceCount } : {}),
+          ...(styleProps ? { styleProps } : {}),
+          ...(token ? { token } : {}),
+          selectorHint: selectorHint(target),
+          property,
+          // 적용 전에 읽는다(이 요소의 원래 값 판정에도 쓴다). 같은 key의 연속 편집이면 recordChange가 최초 값을 유지한다.
+          before: readBefore(target, property),
+          after: value,
+          pageUrl: location.href,
+          createdAt: new Date().toISOString(),
+          stale: false,
+        };
+        // 요소가 자기 원래 값으로 돌아오면 그 요소만 원복하고, 모든 요소가 원래 값이면 항목을 지운다(D-2).
+        next = this.#tracker.edit(next, target, change);
+      } finally {
+        if (suspendedRemove) this.#contentTracker.reapplyRemove(target as ContentElement);
+      }
+      if (extras.props !== undefined) this.#changeProps.set(changeKey(change), extras.props);
+    }
+    this.#panel.setStatus(
+      'info',
+      targets.length === 1 ? `${property}: ${value} 적용` : `${property}: ${value} 적용 (${targets.length}개 요소)`,
+    );
     this.#setLog(next);
     // display는 레이아웃 필드 구성을 바꾸므로 편집기를 다시 그린다(FR-6·FR-8).
     if (property === 'display') this.#renderEditor();
@@ -1299,9 +1439,16 @@ class EditSession {
     this.#renderEditor();
   }
 
-  /** 편집한 요소가 문서에서 분리되면 해당 항목을 stale로 표시한다(E-6·HMR·INT-019 E-4). */
+  /** 편집한 요소가 문서에서 분리되면 해당 항목을 stale로 표시한다(E-6·HMR·INT-019 E-4·INT-021 E-4). */
   #checkDetached(): void {
     if (this.#disposed) return;
+    const pruned = pruneSelection(this.#multi, (item) => item.isConnected);
+    if (pruned !== this.#multi) {
+      const prevAnchor = this.#selected;
+      this.#multi = pruned;
+      this.#multiNotice = undefined;
+      this.#syncMultiChange(prevAnchor);
+    }
     const next = this.#tracker.pruneDetached(this.#log);
     const nextContent = this.#contentTracker.pruneDetached(this.#contentLog);
     if (next === this.#log && nextContent === this.#contentLog) return;
@@ -1605,6 +1752,7 @@ function activate(): void {
     isOwn,
     onBlocked: (reason) => current.blocked(reason),
     onAltPick: (el) => currentMeasure.handleAltPick(el),
+    onMultiPick: (el) => current.toggle(el),
   });
   treeView = createTreeView(currentPanel.treeSlot, {
     onHover: (node) => {

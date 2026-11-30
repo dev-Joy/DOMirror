@@ -2,6 +2,15 @@
 
 이 파일은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따르며, `z_skill_git_commit`이 `main`/`master` 커밋 시 버전과 함께 자동 갱신합니다.
 
+## [0.1.77] - 2026-11-30
+
+### Added
+
+- 다중 요소 선택(`Shift`/`Cmd`/`Ctrl`+클릭) 및 기준 요소(자홍 실선)·추가 요소(파랑 점선) 다중 강조 표시(상한 50개)
+- 패널에 선택 개수 표시, **같은 요소 모두 선택**(`data-domirror` 같은 소스 위치 우선, 없으면 같은 태그+클래스 폴백) 및 **선택 해제** 버튼 추가
+- 다중 선택 상태에서 속성 1회 편집 시 선택된 모든 요소에 인라인 미리보기 일괄 적용 및 기존 `changeKey` 기준 중복 병합·일괄 원복 지원
+- 다중 선택 순수 모듈(`multi-select.ts`)과 단위 테스트(`multi-select.test.ts`, `picker.test.ts`, `edit-tracker.test.ts`) 및 `README.md` 사용법·한계·수동 확인 체크리스트 추가
+
 ## [0.1.76] - 2026-11-30
 
 ### Added

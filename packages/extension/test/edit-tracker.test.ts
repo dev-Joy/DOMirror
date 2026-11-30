@@ -237,3 +237,47 @@ describe('EditTracker: 전송 기록·반영 확인', () => {
   });
 });
 
+describe('EditTracker: 다중 선택 일괄 적용 및 원복 (INT-021 AC-4)', () => {
+  it('같은 소스 위치 5개 요소에 일괄 적용하면 내역 1건으로 합쳐지고 revert 시 5개 모두 원복된다', () => {
+    const tracker = new EditTracker();
+    const elements = Array.from({ length: 5 }, () => new FakeElement());
+    let log: LocalChange[] = [];
+    for (const el of elements) {
+      log = tracker.edit(log, el, ch(el, '8px', '24px'));
+    }
+
+    expect(log).toHaveLength(1);
+    expect(labels(log)).toEqual(['8px→24px']);
+    for (const el of elements) {
+      expect(el.decls.get(P)).toEqual({ value: '24px', priority: 'important' });
+    }
+
+    const reverted = tracker.revert(log, log[0].id);
+    expect(reverted).toEqual([]);
+    for (const el of elements) {
+      expect(el.decls.size).toBe(0);
+      expect(el.hasAttribute('style')).toBe(false);
+    }
+  });
+
+  it('다른 소스 위치 2개 요소에 일괄 적용하면 내역 2건이 되고 revertAll 시 2개 모두 원복된다', () => {
+    const tracker = new EditTracker();
+    const a = new FakeElement();
+    const b = new FakeElement();
+    const sourceB = { file: 'src/Card.vue', line: 12, column: 3, inherited: false };
+
+    let log = tracker.edit([], a, ch(a, '4px', '16px'));
+    log = tracker.edit(log, b, ch(b, '12px', '16px', { source: sourceB, selectorHint: 'div.card' }));
+
+    expect(log).toHaveLength(2);
+    expect(a.decls.get(P)).toEqual({ value: '16px', priority: 'important' });
+    expect(b.decls.get(P)).toEqual({ value: '16px', priority: 'important' });
+
+    expect(tracker.revertAll(log)).toEqual([]);
+    expect(a.decls.size).toBe(0);
+    expect(b.decls.size).toBe(0);
+    expect(a.hasAttribute('style')).toBe(false);
+    expect(b.hasAttribute('style')).toBe(false);
+  });
+});
+

@@ -180,3 +180,136 @@ describe('Picker.highlight (INT-015 FR-6)', () => {
     expect(label.removed).toBe(true);
   });
 });
+
+describe('Picker onClick 수식키 분기 (INT-021 AC-3)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  class FakeElement {
+    constructor(public readonly tagName: string) {}
+  }
+
+  function setupClickPicker(opts: { withMultiPick?: boolean; altResult?: boolean } = {}) {
+    const html = new FakeElement('HTML');
+    const body = new FakeElement('BODY');
+    const listeners = new Map<string, (e: unknown) => void>();
+
+    vi.stubGlobal('Element', FakeElement);
+    vi.stubGlobal('document', {
+      documentElement: html,
+      body,
+      activeElement: null,
+      createElement: () => makeStubDiv(),
+    });
+    vi.stubGlobal('window', {
+      addEventListener: vi.fn((type: string, fn: (e: unknown) => void) => {
+        listeners.set(type, fn);
+      }),
+      removeEventListener: vi.fn(),
+    });
+
+    const onPick = vi.fn();
+    const onBlocked = vi.fn();
+    const onAltPick = vi.fn(() => opts.altResult ?? true);
+    const onMultiPick = vi.fn();
+    const overlayRoot = { append: vi.fn() } as unknown as ShadowRoot;
+
+    const picker = createPicker(onPick, {
+      overlayRoot,
+      isOwn: () => false,
+      onBlocked,
+      onAltPick,
+      ...(opts.withMultiPick === false ? {} : { onMultiPick }),
+    });
+    picker.start();
+
+    const dispatchClick = (
+      target: unknown,
+      mods: Partial<{ button: number; shiftKey: boolean; metaKey: boolean; ctrlKey: boolean; altKey: boolean }> = {},
+      composedFirst: unknown = target,
+    ) => {
+      const handler = listeners.get('click');
+      expect(handler).toBeDefined();
+      handler!({
+        target,
+        button: mods.button ?? 0,
+        shiftKey: mods.shiftKey ?? false,
+        metaKey: mods.metaKey ?? false,
+        ctrlKey: mods.ctrlKey ?? false,
+        altKey: mods.altKey ?? false,
+        composedPath: () => [composedFirst],
+        preventDefault: vi.fn(),
+        stopImmediatePropagation: vi.fn(),
+      });
+    };
+
+    return { onPick, onBlocked, onAltPick, onMultiPick, dispatchClick, body };
+  }
+
+  it('일반 클릭은 onPick을 호출한다', () => {
+    const { onPick, onMultiPick, dispatchClick } = setupClickPicker();
+    const el = new FakeElement('DIV');
+    dispatchClick(el);
+    expect(onPick).toHaveBeenCalledWith(el);
+    expect(onMultiPick).not.toHaveBeenCalled();
+  });
+
+  it('Shift·Meta·Ctrl 클릭은 onMultiPick을 호출한다', () => {
+    const { onPick, onMultiPick, dispatchClick } = setupClickPicker();
+    const a = new FakeElement('DIV');
+    const b = new FakeElement('LI');
+    const c = new FakeElement('SPAN');
+
+    dispatchClick(a, { shiftKey: true });
+    dispatchClick(b, { metaKey: true });
+    dispatchClick(c, { ctrlKey: true });
+
+    expect(onMultiPick).toHaveBeenNthCalledWith(1, a);
+    expect(onMultiPick).toHaveBeenNthCalledWith(2, b);
+    expect(onMultiPick).toHaveBeenNthCalledWith(3, c);
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
+  it('Alt+Shift 동시 클릭은 onAltPick이 우선한다 (E-1)', () => {
+    const { onPick, onAltPick, onMultiPick, dispatchClick } = setupClickPicker({ altResult: true });
+    const el = new FakeElement('DIV');
+    dispatchClick(el, { altKey: true, shiftKey: true });
+    expect(onAltPick).toHaveBeenCalledWith(el);
+    expect(onMultiPick).not.toHaveBeenCalled();
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
+  it('차단 요소(body·iframe·Shadow DOM) 수식키 클릭은 onBlocked를 호출한다 (E-3)', () => {
+    const { onPick, onBlocked, onMultiPick, dispatchClick, body } = setupClickPicker();
+    const iframe = new FakeElement('IFRAME');
+    const host = new FakeElement('DIV');
+    const inner = new FakeElement('SPAN');
+
+    dispatchClick(body, { shiftKey: true });
+    dispatchClick(iframe, { metaKey: true });
+    dispatchClick(host, { ctrlKey: true }, inner);
+
+    expect(onBlocked).toHaveBeenNthCalledWith(1, 'root-element');
+    expect(onBlocked).toHaveBeenNthCalledWith(2, 'iframe');
+    expect(onBlocked).toHaveBeenNthCalledWith(3, 'shadow-dom');
+    expect(onMultiPick).not.toHaveBeenCalled();
+    expect(onPick).not.toHaveBeenCalled();
+  });
+
+  it('onMultiPick이 미지정이면 수식키 클릭도 일반 onPick으로 폴백한다', () => {
+    const { onPick, dispatchClick } = setupClickPicker({ withMultiPick: false });
+    const el = new FakeElement('DIV');
+    dispatchClick(el, { shiftKey: true });
+    expect(onPick).toHaveBeenCalledWith(el);
+  });
+
+  it('button !== 0 + Ctrl 클릭은 무시한다 (E-2)', () => {
+    const { onPick, onBlocked, onMultiPick, dispatchClick } = setupClickPicker();
+    const el = new FakeElement('DIV');
+    dispatchClick(el, { button: 2, ctrlKey: true });
+    expect(onPick).not.toHaveBeenCalled();
+    expect(onMultiPick).not.toHaveBeenCalled();
+    expect(onBlocked).not.toHaveBeenCalled();
+  });
+});

@@ -39,7 +39,18 @@ export type LocationView =
       hasPropsTree?: boolean;
       /** 같은 컴포넌트 화면 렌더 수(INT-012 FR-6). 플러그인 위치가 있어도 채워진다. */
       instanceCount?: InstanceCount;
+      /** 다중 선택 UI 정보(INT-021 FR-3·FR-4·FR-7·E-9). */
+      multi?: {
+        count: number;
+        canSelectMatching: boolean;
+        notice?: string;
+      };
     };
+
+export interface LocationHandlers {
+  onSelectMatching?(): void;
+  onClearMulti?(): void;
+}
 
 export const LOCATION_CSS = `
 .loc { margin: 0 0 8px; }
@@ -58,6 +69,19 @@ export const LOCATION_CSS = `
 .loc .warn { color: #9a6700; }
 .loc .component { font-weight: 600; }
 .loc .badge.ds { background: #1a7f37; color: #ffffff; }
+.loc .multi-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 4px 0; }
+.loc .multi-count { font-size: 11px; font-weight: 600; color: #0969da; }
+.loc .multi-btn {
+  padding: 2px 6px;
+  border: 1px solid #d0d7de;
+  border-radius: 4px;
+  background: #f6f8fa;
+  color: #1f2328;
+  font: 11px/1.4 system-ui, -apple-system, sans-serif;
+  cursor: pointer;
+}
+.loc .multi-btn:hover:not(:disabled) { background: #eaeef2; }
+.loc .multi-btn:disabled { color: #8c959f; background: #f6f8fa; cursor: not-allowed; }
 `;
 
 const BLOCKED_TEXT: Record<BlockedReason, string> = {
@@ -139,7 +163,7 @@ function contextLines(view: { props?: string; hasPropsTree?: boolean; instanceCo
 }
 
 /** 위치 표시 영역을 `view` 상태로 다시 그린다. */
-export function renderLocation(container: HTMLElement, view: LocationView): void {
+export function renderLocation(container: HTMLElement, view: LocationView, handlers?: LocationHandlers): void {
   const box = document.createElement('div');
   box.className = 'loc';
 
@@ -175,6 +199,40 @@ export function renderLocation(container: HTMLElement, view: LocationView): void
     if (view.component) box.append(...componentLines(view.component));
     box.append(line('warn', '소스 위치 없음: 이 요소와 조상에 위치 속성이 없어 전송 대상에서 제외됩니다.'));
     box.append(line('muted', view.hint));
+  }
+
+  if (view.kind === 'selected' && view.multi) {
+    const bar = document.createElement('div');
+    bar.className = 'multi-bar';
+    if (view.multi.count >= 2) {
+      const count = document.createElement('span');
+      count.className = 'multi-count';
+      count.textContent = `${view.multi.count}개 선택됨`;
+      bar.append(count);
+    }
+    const matchBtn = document.createElement('button');
+    matchBtn.type = 'button';
+    matchBtn.className = 'multi-btn';
+    matchBtn.dataset.role = 'select-matching';
+    matchBtn.textContent = '같은 요소 모두 선택';
+    if (!view.multi.canSelectMatching) {
+      matchBtn.disabled = true;
+      matchBtn.title = '소스 위치나 클래스가 없는 요소에서는 사용할 수 없습니다.';
+    } else {
+      matchBtn.addEventListener('click', () => handlers?.onSelectMatching?.());
+    }
+    bar.append(matchBtn);
+    if (view.multi.count >= 2) {
+      const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
+      clearBtn.className = 'multi-btn';
+      clearBtn.dataset.role = 'clear-multi';
+      clearBtn.textContent = '선택 해제';
+      clearBtn.addEventListener('click', () => handlers?.onClearMulti?.());
+      bar.append(clearBtn);
+    }
+    box.append(bar);
+    if (view.multi.notice) box.append(line('warn', view.multi.notice));
   }
 
   container.replaceChildren(box);
@@ -302,6 +360,10 @@ export const EDITOR_CSS = `
   border: 2px solid #bf3989;
   pointer-events: none;
   z-index: 2147483645;
+}
+.selected-outline.secondary {
+  border: 2px dashed #0969da;
+  background: rgb(9 105 218 / 0.04);
 }
 .selected-outline[hidden] { display: none; }
 `;
@@ -735,57 +797,75 @@ export function renderVerify(container: HTMLElement, items: readonly VerifyItem[
 
 export interface SelectionHighlight {
   set(el: Element | null): void;
+  setMany(els: readonly Element[], anchor: Element | null): void;
   dispose(): void;
 }
 
 /**
  * 선택 요소의 지속 강조. hover 윤곽선(picker)과 다른 색·채움 없음으로 구분하며, 패널 Shadow root 안에만 그린다.
- * 편집·스크롤·레이아웃 변화에 따라가도록 선택 중에는 매 프레임 위치를 맞춘다.
+ * 편집·스크롤·레이아웃 변화에 따라가도록 선택 중에는 단일 rAF 루프에서 모든 강조 박스의 위치를 맞춘다(NFR-2).
  */
 export function createSelectionHighlight(root: ShadowRoot): SelectionHighlight {
-  const box = document.createElement('div');
-  box.className = 'selected-outline';
-  box.hidden = true;
-  root.append(box);
-  let target: Element | null = null;
+  const pool: HTMLDivElement[] = [];
+  let entries: Array<{ el: Element; box: HTMLDivElement; last: string }> = [];
   let frame = 0;
-  let last = '';
 
   const draw = (): void => {
     frame = 0;
-    if (!target) return;
-    if (!target.isConnected) {
-      box.hidden = true;
-      last = '';
-    } else {
-      const r = target.getBoundingClientRect();
-      const next = `${r.left},${r.top},${r.width},${r.height}`;
-      if (next !== last) {
-        last = next;
-        box.style.left = `${r.left}px`;
-        box.style.top = `${r.top}px`;
-        box.style.width = `${r.width}px`;
-        box.style.height = `${r.height}px`;
+    if (entries.length === 0) return;
+    for (const entry of entries) {
+      if (!entry.el.isConnected) {
+        entry.box.hidden = true;
+        entry.last = '';
+      } else {
+        const r = entry.el.getBoundingClientRect();
+        const next = `${r.left},${r.top},${r.width},${r.height}`;
+        if (next !== entry.last) {
+          entry.last = next;
+          entry.box.style.left = `${r.left}px`;
+          entry.box.style.top = `${r.top}px`;
+          entry.box.style.width = `${r.width}px`;
+          entry.box.style.height = `${r.height}px`;
+        }
+        entry.box.hidden = false;
       }
-      box.hidden = false;
     }
     frame = requestAnimationFrame(draw);
   };
 
+  const setMany = (els: readonly Element[], anchor: Element | null): void => {
+    cancelAnimationFrame(frame);
+    frame = 0;
+    entries = [];
+    for (let i = 0; i < els.length; i += 1) {
+      const el = els[i];
+      let box = pool[i];
+      if (!box) {
+        box = document.createElement('div');
+        box.hidden = true;
+        root.append(box);
+        pool.push(box);
+      }
+      box.className = el === anchor ? 'selected-outline' : 'selected-outline secondary';
+      entries.push({ el, box, last: '' });
+    }
+    for (let i = els.length; i < pool.length; i += 1) {
+      pool[i].hidden = true;
+    }
+    if (entries.length > 0) draw();
+  };
+
   return {
     set(el) {
-      target = el;
-      last = '';
-      cancelAnimationFrame(frame);
-      frame = 0;
-      if (el) draw();
-      else box.hidden = true;
+      setMany(el ? [el] : [], el);
     },
+    setMany,
     dispose() {
-      target = null;
+      entries = [];
       cancelAnimationFrame(frame);
       frame = 0;
-      box.remove();
+      for (const box of pool) box.remove();
+      pool.length = 0;
     },
   };
 }
