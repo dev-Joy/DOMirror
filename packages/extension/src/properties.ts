@@ -1,6 +1,6 @@
 // 패널에서 편집할 수 있는 CSS 속성 목록(FR-6). 간격은 롱핸드로만 다룬다(소스 반영 시 속성 단위로 대조하기 위함).
 
-export type PropertyGroup = 'color' | 'spacing' | 'size' | 'font' | 'layout';
+export type PropertyGroup = 'color' | 'spacing' | 'size' | 'font' | 'border' | 'radius' | 'effect' | 'layout';
 
 /** 레이아웃 컨테이너 종류(FR-6). */
 export type LayoutContainer = 'flex' | 'grid';
@@ -19,6 +19,9 @@ export const PROPERTY_GROUP_LABELS: Readonly<Record<PropertyGroup, string>> = {
   spacing: '간격',
   size: '크기',
   font: '글꼴',
+  border: '테두리',
+  radius: '모서리',
+  effect: '효과',
   layout: '레이아웃',
 };
 
@@ -28,6 +31,11 @@ export function containerOf(display: string | undefined): LayoutContainer | null
   if (v === 'flex' || v === 'inline-flex') return 'flex';
   if (v === 'grid' || v === 'inline-grid') return 'grid';
   return null;
+}
+
+/** 컬러 피커 표시 대상 판정(INT-020 FR-4). */
+export function hasColorPicker(p: EditableProperty): boolean {
+  return p.group === 'color' || p.name === 'border-color';
 }
 
 const SIDES = ['top', 'right', 'bottom', 'left'] as const;
@@ -58,6 +66,16 @@ export const EDITABLE_PROPERTIES: readonly EditableProperty[] = [
   { name: 'font-size', group: 'font' },
   { name: 'font-weight', group: 'font' },
   { name: 'line-height', group: 'font' },
+  { name: 'border-width', group: 'border' },
+  {
+    name: 'border-style',
+    group: 'border',
+    options: ['none', 'hidden', 'solid', 'dashed', 'dotted', 'double', 'groove', 'ridge', 'inset', 'outset'],
+  },
+  { name: 'border-color', group: 'border' },
+  { name: 'border-radius', group: 'radius' },
+  { name: 'box-shadow', group: 'effect' },
+  { name: 'opacity', group: 'effect' },
   {
     name: 'display',
     group: 'layout',

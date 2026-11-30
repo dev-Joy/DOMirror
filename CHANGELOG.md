@@ -2,6 +2,17 @@
 
 이 파일은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따르며, `z_skill_git_commit`이 `main`/`master` 커밋 시 버전과 함께 자동 갱신합니다.
 
+## [0.1.76] - 2026-11-30
+
+### Added
+
+- 편집 패널에 테두리(`border-width`·`border-style`·`border-color`), 모서리(`border-radius`), 효과(`box-shadow`·`opacity`) 3그룹·6개 CSS 속성 추가 및 `border-color` 컬러 피커 연동 (`INT-020`)
+- 테두리·모서리·효과 속성 정의, `hasColorPicker` 판정, 그룹 연속성 단위 테스트 추가
+
+### Changed
+
+- `README.md`의 편집 가능 속성 그룹 안내를 8그룹(색·간격·크기·글꼴·테두리·모서리·효과·레이아웃)으로 갱신
+
 ## [0.1.75] - 2026-11-30
 
 ### Added

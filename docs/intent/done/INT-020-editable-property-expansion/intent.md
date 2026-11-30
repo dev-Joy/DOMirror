@@ -1,10 +1,10 @@
 ---
 id: INT-020
 title: CSS 편집 패널 속성 확장 — 테두리·모서리·그림자·투명도
-status: planned
+status: done
 priority: P2
 created: 2026-11-29
-updated: 2026-11-29
+updated: 2026-11-30
 updated_at: 2026-11-29T23:10:49+09:00
 ---
 
@@ -44,4 +44,6 @@ updated_at: 2026-11-29T23:10:49+09:00
 - 없음
 
 ## 작업 (Tasks)
-- [ ] T-01 [P2] (착수 시 분해 예정)
+- [x] T-01 [P2] 속성 정의·피커 판정과 단위 테스트 (properties.ts, panel.ts, properties.test.ts)
+- [x] T-02 [P2] README 그룹 문구 갱신 (README.md)
+- [x] T-03 [P2] 빌드·브라우저 실측 (AC-5~AC-7)

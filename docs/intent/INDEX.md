@@ -5,12 +5,11 @@
 ## 요약
 | 상태 | planned | active | hold | done | **합계** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| 건수 | 2 | 0 | 0 | 19 | **21** |
+| 건수 | 1 | 0 | 0 | 20 | **21** |
 
 ## Planned (미착수)
 | ID | 제목 | 우선순위 | 태스크 | 갱신 |
 | :--- | :--- | :--- | :--- | :--- |
-| [INT-020](planned/INT-020-editable-property-expansion/intent.md) | CSS 편집 패널 속성 확장 — 테두리·모서리·그림자·투명도 | P2 | 0/1 | 2026-11-29 |
 | [INT-021](planned/INT-021-multi-select-batch-apply/intent.md) | 다중 요소 선택과 같은 종류 요소 일괄 CSS 적용 | P2 | 0/1 | 2026-11-29 |
 
 ## Active (작업 중)
@@ -43,3 +42,4 @@
 | [INT-017](done/INT-017-runtime-source-relative-path/intent.md) | React 런타임 소스 위치 절대경로의 프로젝트 상대경로 정규화 | 2026-11-29 | `toProjectPath` 순수 함수(사용자 루트 우선·`/src/` 표지 휴리스틱·홈 `~` 마스킹·Windows 경로 처리), 런타임 경계·3D 레이어·변경/코멘트 로드 시 정규화, origin별 프로젝트 루트 설정 UI 및 `README.md` 정합화(8/8). `lint`·`typecheck`·`test`(44 files/593 tests)·`build` Exit 0, `ego-browser` AC-9~AC-11 PASS(콘솔 에러 0건), 게이트 필수(하드) 2-pass `PASS_WITH_NOTES` ([result.md](done/INT-017-runtime-source-relative-path/result.md)) |
 | [INT-018](done/INT-018-design-token-aware-edit/intent.md) | 디자인 토큰(CSS 변수) 인식과 토큰 기반 CSS 편집·전달 | 2026-11-30 | P2 · 8/8 완료 |
 | [INT-019](done/INT-019-text-dom-edit/intent.md) | 화면 텍스트·DOM 구조 편집과 변경 내역·MCP 전달 | 2026-11-30 | `ContentChange`(`text`·`remove`) 별도 계약·`wordDiff`·`content-log`/`content-preview`(E-7 `suspendRemove`/`reapplyAllRemoved`)·`POST /content-changes`·MCP `list_pending_content_changes`/`mark_content_changes_applied`·`sendAllChanges`(E-6)·프롬프트·패널 UI·README 반영(4/4). `lint`·`typecheck`·`build` Exit 0, `test` 48파일 648테스트 통과, Chrome CDP AC-12~AC-15·무회귀·콘솔 에러 0건, 게이트 필수(하드) 2-pass+E-7 수정 후 재판정 `PASS` ([result.md](done/INT-019-text-dom-edit/result.md)) |
+| [INT-020](done/INT-020-editable-property-expansion/intent.md) | CSS 편집 패널 속성 확장 — 테두리·모서리·그림자·투명도 | 2026-11-30 | P2 · 3/3 완료 |

@@ -5,7 +5,7 @@ import type { TextEditability } from './content-preview.js';
 import type { BlockedReason } from './picker.js';
 import { parsePickerColor } from './color.js';
 import { parseTokenRef, TOKEN_LIST_MAX, tokenKindsFor, type ResolvedToken } from './css-tokens.js';
-import { EDITABLE_PROPERTIES, PROPERTY_GROUP_LABELS, containerOf, type PropertyGroup } from './properties.js';
+import { EDITABLE_PROPERTIES, PROPERTY_GROUP_LABELS, containerOf, hasColorPicker, type PropertyGroup } from './properties.js';
 import {
   formatInstanceCount,
   formatRuntimeRef,
@@ -404,7 +404,8 @@ export function renderEditor(
   const visible = EDITABLE_PROPERTIES.filter(
     (p) => !p.containers || (layoutContainer !== null && p.containers.includes(layoutContainer)),
   );
-  for (const { name, group: g, options: selectOptions } of visible) {
+  for (const p of visible) {
+    const { name, group: g, options: selectOptions } = p;
     if (g !== group || !grid) {
       group = g;
       box.append(line('group', PROPERTY_GROUP_LABELS[g]));
@@ -466,12 +467,13 @@ export function renderEditor(
       handlers.onEdit(name, input.value);
     });
 
+    const isColor = hasColorPicker(p);
     const row = document.createElement('div');
-    row.className = g === 'color' ? 'input-row color-row' : 'input-row';
+    row.className = isColor ? 'input-row color-row' : 'input-row';
     row.append(input);
 
     let picker: HTMLInputElement | null = null;
-    if (g === 'color') {
+    if (isColor) {
       // 색 필드는 텍스트 입력 옆에 피커를 둔다. 변환 불가 값은 #000000(FR-1~FR-3·FR-10).
       const parsed = parsePickerColor(current);
       picker = document.createElement('input');
