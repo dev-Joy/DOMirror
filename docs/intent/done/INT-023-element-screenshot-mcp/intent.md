@@ -1,7 +1,7 @@
 ---
 id: INT-023
 title: 요소·코멘트 단위 스크린샷 캡처와 MCP 제공
-status: active
+status: done
 priority: P2
 created: 2026-12-01
 updated: 2026-12-01
@@ -43,9 +43,15 @@ updated_at: 2026-12-01T17:35:34+09:00
 - [x] 캡처 시점은? ① 코멘트 작성·변경 전송 시 자동 캡처 후 함께 전송 ② 패널 버튼으로 사용자가 수동 캡처 ③ 에이전트가 MCP로 요청할 때 온디맨드 캡처(서버→익스텐션 역방향 채널 신규 필요) ④ ①+② 병행. 권장안: ① (현재 익스텐션→서버 단방향 구조 유지, 구현 범위 최소) → 답변: ① 코멘트 작성·변경 전송 시 자동 캡처 후 함께 전송(익스텐션→서버 단방향 유지) (2026-12-01)
 
 ## 작업 (Tasks)
-- [ ] T-01 [P2] Shared 스크린샷 타입·상수 정의 (Step 1)
-- [ ] T-02 [P2] Server `ScreenshotStore` + `POST /screenshots` 구현 및 테스트 (Step 2) (depends: T-01)
-- [ ] T-03 [P2] Server MCP `get_screenshot` 도구 및 기존 도구 연동 (Step 3) (depends: T-02)
-- [ ] T-04 [P2] Extension 캡처·크롭 유틸 및 `relay.postScreenshots` 구현 (Step 4) (depends: T-01)
-- [ ] T-05 [P2] Extension `content.ts` 좌표 수집 및 `service-worker.ts` 비차단 연동 (Step 5) (depends: T-04)
-- [ ] T-06 [P2] `README.md` 갱신 및 전체 빌드·테스트·정합성 검증 (Step 6) (depends: T-03, T-05)
+- [x] T-01 [P2] Shared 스크린샷 타입·상수 정의 (Step 1) (2026-12-01)
+- [x] T-02 [P2] Server `ScreenshotStore` + `POST /screenshots` 구현 및 테스트 (Step 2) (depends: T-01) (2026-12-01)
+- [x] T-03 [P2] Server MCP `get_screenshot` 도구 및 기존 도구 연동 (Step 3) (depends: T-02) (2026-12-01)
+- [x] T-04 [P2] Extension 캡처·크롭 유틸 및 `relay.postScreenshots` 구현 (Step 4) (depends: T-01) (2026-12-01)
+- [x] T-05 [P2] Extension `content.ts` 좌표 수집 및 `service-worker.ts` 비차단 연동 (Step 5) (depends: T-04) (2026-12-01)
+- [x] T-06 [P2] `README.md` 갱신 및 전체 빌드·테스트·정합성 검증 (Step 6) (depends: T-03, T-05) (2026-12-01)
+
+## 결과
+- 완료일: 2026-12-01
+- `@domirror/shared` 스크린샷 계약, 서버 `ScreenshotStore`·`POST /screenshots`·MCP `get_screenshot` 및 `hasScreenshot?` 연동, 익스텐션 요소 캡처·크롭·비차단 전송(`manifest.json` 권한 무변경)·`README.md`를 구현했다(커밋 `dea1f53`, `v0.1.80`).
+- `pnpm run lint`·`typecheck`·`build`·`test`(53파일 719건) 전수 Exit 0 및 정합성 게이트 `필수(하드)` 2-pass `PASS_WITH_NOTES`(1차 25/25·2차 20/20·신규 결함 0건)를 통과했다.
+- 상세: [result.md](result.md)

@@ -2,6 +2,12 @@
 
 이 파일은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따르며, `z_skill_git_commit`이 `main`/`master` 커밋 시 버전과 함께 자동 갱신합니다.
 
+## [0.1.81] - 2026-12-01
+
+### Changed
+
+- `INT-023` 인텐트 문서를 `active`에서 `done`으로 전이하고 `result.md` 및 `docs/intent/INDEX.md` 갱신
+
 ## [0.1.80] - 2026-12-01
 
 ### Added
