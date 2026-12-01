@@ -1,15 +1,20 @@
 # Intent Index
 > 이 파일은 `docs/intent/` 폴더 스캔 결과로 재작성되는 대장입니다. 직접 편집하지 않습니다.
-> Last updated: 2026-11-30
+> Last updated: 2026-12-01
 
 ## 요약
 | 상태 | planned | active | hold | done | **합계** |
 | :--- | :---: | :---: | :---: | :---: | :---: |
-| 건수 | 0 | 0 | 0 | 21 | **21** |
+| 건수 | 5 | 0 | 0 | 21 | **26** |
 
 ## Planned (미착수)
 | ID | 제목 | 우선순위 | 태스크 | 갱신 |
 | :--- | :--- | :--- | :--- | :--- |
+| [INT-022](planned/INT-022-viewport-breakpoint-tag/intent.md) | 변경 내역의 뷰포트 폭·브레이크포인트 기록과 전달 | P2 | 0/1 | 2026-12-01 |
+| [INT-023](planned/INT-023-element-screenshot-mcp/intent.md) | 요소·코멘트 단위 스크린샷 캡처와 MCP 제공 | P2 | 0/1 | 2026-12-01 |
+| [INT-024](planned/INT-024-pseudo-state-inspect-force/intent.md) | 의사 상태(:hover·:focus·:active) 스타일 조회·강제와 상태별 편집 | P2 | 0/1 | 2026-12-01 |
+| [INT-025](planned/INT-025-preview-toggle-export/intent.md) | 원본↔변경 미리보기 일괄 토글과 변경 내역 파일 내보내기 | P2 | 0/1 | 2026-12-01 |
+| [INT-026](planned/INT-026-change-status-handoff-wait/intent.md) | 변경·코멘트 처리 상태 3단계와 에이전트 핸드오프 대기 도구 | P2 | 0/1 | 2026-12-01 |
 
 ## Active (작업 중)
 | ID | 제목 | 우선순위 | 태스크 | 갱신 |

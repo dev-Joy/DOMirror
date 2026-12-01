@@ -2,6 +2,12 @@
 
 이 파일은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따르며, `z_skill_git_commit`이 `main`/`master` 커밋 시 버전과 함께 자동 갱신합니다.
 
+## [0.1.78] - 2026-12-01
+
+### Added
+
+- designmode.app 비교 기반 신규 intent 5건(`INT-022`~`INT-026`: 뷰포트 브레이크포인트 태그, 요소 스크린샷 MCP, 가상 상태 강제·검사, 미리보기 토글·내보내기, 변경 상태 3단계·핸드오프 대기 도구) 등록 및 각 `spec.md`·`plan.md` 작성
+
 ## [0.1.77] - 2026-11-30
 
 ### Added
