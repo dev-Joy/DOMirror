@@ -308,3 +308,107 @@ describe('AppliedStyles: 전송 기록·반영 확인', () => {
   });
 });
 
+describe('AppliedStyles: 원본↔변경 미리보기 일괄 토글 (INT-025)', () => {
+  it('3회 반복 왕복(suspendPreview/resumePreview) 후 revert 시 원래 인라인 상태로 100% 원복한다 (AC-2)', () => {
+    const plain = new FakeElement();
+    const styled = new FakeElement({ color: 'black' });
+    const applied = new AppliedStyles();
+    applied.apply('k1', plain, 'padding-top', '16px', '0px');
+    applied.apply('k1', plain, 'padding-top', '24px', '0px');
+    applied.apply('k2', styled, 'color', 'crimson', 'black');
+
+    for (let i = 0; i < 3; i++) {
+      applied.suspendPreview();
+      expect(plain.decls.size).toBe(0);
+      expect(plain.hasAttribute('style')).toBe(false);
+      expect(styled.decls.get('color')).toEqual({ value: 'black', priority: '' });
+
+      applied.resumePreview();
+      expect(plain.decls.get('padding-top')).toEqual({ value: '24px', priority: 'important' });
+      expect(styled.decls.get('color')).toEqual({ value: 'crimson', priority: 'important' });
+    }
+
+    applied.revert('k1');
+    applied.revert('k2');
+    expect(plain.decls.size).toBe(0);
+    expect(plain.hasAttribute('style')).toBe(false);
+    expect(styled.decls.get('color')).toEqual({ value: 'black', priority: '' });
+  });
+
+  it('연속 suspendPreview / resumePreview 호출은 멱등하다 (E-3·NFR-4)', () => {
+    const el = new FakeElement({ color: 'navy' });
+    const applied = new AppliedStyles();
+    applied.apply('k', el, 'color', 'red', 'navy');
+
+    applied.suspendPreview();
+    applied.suspendPreview();
+    expect(el.decls.get('color')).toEqual({ value: 'navy', priority: '' });
+
+    applied.resumePreview();
+    applied.resumePreview();
+    expect(el.decls.get('color')).toEqual({ value: 'red', priority: 'important' });
+  });
+
+  it('isConnected=false인 요소는 안전하게 건너뛰고 예외를 던지지 않는다 (E-1)', () => {
+    const connected = new FakeElement();
+    const detached = new FakeElement();
+    const applied = new AppliedStyles();
+    applied.apply('k1', connected, 'color', 'red', 'black');
+    applied.apply('k2', detached, 'color', 'blue', 'black');
+    detached.isConnected = false;
+
+    expect(() => applied.suspendPreview()).not.toThrow();
+    expect(connected.decls.size).toBe(0);
+    expect(detached.decls.get('color')).toEqual({ value: 'blue', priority: 'important' });
+
+    expect(() => applied.resumePreview()).not.toThrow();
+    expect(connected.decls.get('color')).toEqual({ value: 'red', priority: 'important' });
+    expect(detached.decls.get('color')).toEqual({ value: 'blue', priority: 'important' });
+  });
+
+  it('전송 대기 중인 #sent 항목은 토글에 포함하지 않고 releaseSent 흐름을 보존한다 (§10 Q2)', () => {
+    const sentEl = new FakeElement();
+    const pendingEl = new FakeElement();
+    const applied = new AppliedStyles();
+    applied.apply('k-sent', sentEl, 'padding-top', '12px', '0px');
+    applied.markSent('k-sent', '12px', INFO);
+    applied.apply('k-pending', pendingEl, 'color', 'green', 'black');
+
+    applied.suspendPreview();
+    expect(sentEl.decls.get('padding-top')).toEqual({ value: '12px', priority: 'important' });
+    expect(pendingEl.decls.size).toBe(0);
+
+    applied.resumePreview();
+    expect(sentEl.decls.get('padding-top')).toEqual({ value: '12px', priority: 'important' });
+    expect(pendingEl.decls.get('color')).toEqual({ value: 'green', priority: 'important' });
+
+    const verified = applied.releaseSent(inlineReader);
+    expect(verified).toHaveLength(1);
+    expect(sentEl.decls.size).toBe(0);
+  });
+
+  it('INT-024 suspendElement/resumeElement와 순서 조합 시 유예 스냅샷이 오염되지 않는다', () => {
+    // 조합 1: suspendElement → suspendPreview → resumeElement → resumePreview
+    const el1 = new FakeElement({ color: 'black' });
+    const a1 = new AppliedStyles();
+    a1.apply('k', el1, 'color', 'red', 'black');
+    a1.suspendElement(el1);
+    a1.suspendPreview();
+    a1.resumeElement(el1);
+    expect(el1.decls.get('color')).toEqual({ value: 'black', priority: '' });
+    a1.resumePreview();
+    expect(el1.decls.get('color')).toEqual({ value: 'red', priority: 'important' });
+
+    // 조합 2: suspendElement → suspendPreview → resumePreview → resumeElement
+    const el2 = new FakeElement({ color: 'black' });
+    const a2 = new AppliedStyles();
+    a2.apply('k', el2, 'color', 'red', 'black');
+    a2.suspendElement(el2);
+    a2.suspendPreview();
+    a2.resumePreview();
+    expect(el2.decls.get('color')).toEqual({ value: 'black', priority: '' });
+    a2.resumeElement(el2);
+    expect(el2.decls.get('color')).toEqual({ value: 'red', priority: 'important' });
+  });
+});
+

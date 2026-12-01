@@ -412,7 +412,9 @@ export const EDITOR_CSS = `
 .editor .remove-btn:hover:not(:disabled) { background: #ffebe9; }
 .editor .remove-btn:disabled { border-color: #d0d7de; color: #8c959f; background: #f6f8fa; cursor: not-allowed; }
 .changes { margin: 10px 0 0; padding-top: 8px; border-top: 1px solid #d0d4da; }
-.changes .head { display: flex; justify-content: space-between; align-items: center; margin: 0 0 6px; font-weight: 600; }
+.changes .head { display: flex; flex-wrap: wrap; gap: 4px; justify-content: space-between; align-items: center; margin: 0 0 6px; font-weight: 600; }
+.changes .head-actions { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.changes .toggle-preview[aria-pressed="true"] { background: #ddf4ff; border-color: #54aeff; color: #0969da; }
 .changes ul { list-style: none; margin: 0; padding: 0; }
 .changes li { display: flex; gap: 6px; align-items: flex-start; padding: 4px 0; border-bottom: 1px solid #eaeef2; }
 .changes li .body { flex: 1; min-width: 0; }
@@ -737,10 +739,14 @@ export function renderEditor(
   container.replaceChildren(box);
 }
 
+export type ExportFormat = 'json' | 'css';
+
 export interface ChangesHandlers {
   onRevert(id: string): void;
   onRevertAll(): void;
   onRevertContent?(id: string): void;
+  onTogglePreview?(): void;
+  onExport?(format: ExportFormat): void;
 }
 
 export function button(text: string, onClick: () => void, disabled = false): HTMLButtonElement {
@@ -776,16 +782,17 @@ export function findBreakpointConflictKeys(log: readonly LocalChange[]): Set<str
   return conflicts;
 }
 
-/** 변경 목록(개별·전체 되돌리기). 비어 있으면 영역을 비운다. `disabled`면 전송 중 잠금으로 되돌리기 버튼을 비활성화한다. */
+/** 변경 목록(원본↔변경 토글·내보내기·개별·전체 되돌리기). `disabled`면 전송 중 잠금으로 토글·되돌리기 버튼을 비활성화한다. */
 export function renderChanges(
   container: HTMLElement,
   log: readonly LocalChange[],
   handlers: ChangesHandlers,
   disabled = false,
   contentLog: readonly LocalContentChange[] = [],
+  previewSuspended = false,
 ): void {
   const total = log.length + contentLog.length;
-  if (total === 0) {
+  if (total === 0 && !handlers.onTogglePreview && !handlers.onExport) {
     container.replaceChildren();
     return;
   }
@@ -794,7 +801,34 @@ export function renderChanges(
 
   const head = document.createElement('p');
   head.className = 'head';
-  head.append(`변경 내역 ${total}건`, button('전체 되돌리기', () => handlers.onRevertAll(), disabled));
+  const actions = document.createElement('span');
+  actions.className = 'head-actions';
+  if (handlers.onTogglePreview) {
+    const toggleBtn = button(
+      previewSuspended ? '변경 보기' : '원본 보기',
+      () => handlers.onTogglePreview?.(),
+      disabled || total === 0,
+    );
+    toggleBtn.className = 'toggle-preview';
+    toggleBtn.dataset.role = 'toggle-preview';
+    toggleBtn.setAttribute?.('aria-pressed', String(previewSuspended));
+    actions.append(toggleBtn);
+  }
+  if (handlers.onExport) {
+    const jsonBtn = button('JSON', () => handlers.onExport?.('json'), total === 0);
+    jsonBtn.dataset.role = 'export-json';
+    const cssBtn = button('CSS', () => handlers.onExport?.('css'), total === 0);
+    cssBtn.dataset.role = 'export-css';
+    actions.append(jsonBtn, cssBtn);
+  }
+  actions.append(button('전체 되돌리기', () => handlers.onRevertAll(), disabled || total === 0));
+  head.append(`변경 내역 ${total}건`, actions);
+
+  if (total === 0) {
+    box.append(head);
+    container.replaceChildren(box);
+    return;
+  }
 
   const conflictKeys = findBreakpointConflictKeys(log);
   const list = document.createElement('ul');

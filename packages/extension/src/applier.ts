@@ -54,6 +54,8 @@ interface ElementState {
   prev: PrevInline;
   /** 이 요소의 원래 값(처음 건드릴 때 readBefore의 authored ?? computed, trim). 편집값이 같으면 이 요소만 원복한다. */
   original: string;
+  /** 현재 적용된 스타일 값(미리보기 일시 해제 후 재적용에 사용, INT-025). */
+  after: string;
 }
 
 interface KeyRecord {
@@ -85,6 +87,8 @@ export class AppliedStyles {
   readonly #hadStyleAttribute = new Map<StyledElement, boolean>();
   /** 의사 상태 활성 중 일시 유예한 기본 인라인 선언(INT-024 E-4). */
   readonly #suspended = new Map<StyledElement, Map<string, PrevInline>>();
+  /** 원본↔변경 일괄 토글로 미전송 미리보기가 일시 해제된 상태인지(INT-025). */
+  #previewSuspended = false;
 
   #restoreOptions(el: StyledElement): RestoreOptions {
     return { removeEmptyStyleAttribute: this.#hadStyleAttribute.get(el) === false };
@@ -106,13 +110,14 @@ export class AppliedStyles {
     let record = this.#byKey.get(key);
     if (!record) this.#byKey.set(key, (record = { property, elements: new Map() }));
     let state = record.elements.get(el);
-    if (!state) record.elements.set(el, (state = { prev, original: original.trim() }));
+    if (!state) record.elements.set(el, (state = { prev, original: original.trim(), after: value }));
     if (value.trim() === state.original) {
       restoreStyle(el, property, state.prev, this.#restoreOptions(el));
       record.elements.delete(el);
       const suspended = this.#suspended.get(el);
       if (suspended?.has(property)) suspended.set(property, state.prev);
     } else {
+      state.after = value;
       const suspended = this.#suspended.get(el);
       if (suspended?.has(property)) {
         suspended.set(property, { value, priority: 'important' });
@@ -259,6 +264,40 @@ export class AppliedStyles {
     return keys;
   }
 
+  /** 미전송 미리보기(`#byKey`)만 일괄 일시 해제해 원본 상태로 복원한다(INT-025, 멱등). `#sent`는 건드리지 않는다. */
+  suspendPreview(): void {
+    if (this.#previewSuspended) return;
+    this.#previewSuspended = true;
+    for (const record of this.#byKey.values()) {
+      for (const [el, state] of record.elements) {
+        if (!el.isConnected) continue;
+        const pseudoSuspended = this.#suspended.get(el);
+        if (pseudoSuspended?.has(record.property)) {
+          pseudoSuspended.set(record.property, state.prev);
+          continue;
+        }
+        restoreStyle(el, record.property, state.prev, this.#restoreOptions(el));
+      }
+    }
+  }
+
+  /** 일시 해제했던 미전송 미리보기(`#byKey`)를 일괄 재적용한다(INT-025, 멱등). */
+  resumePreview(): void {
+    if (!this.#previewSuspended) return;
+    this.#previewSuspended = false;
+    for (const record of this.#byKey.values()) {
+      for (const [el, state] of record.elements) {
+        if (!el.isConnected) continue;
+        const pseudoSuspended = this.#suspended.get(el);
+        if (pseudoSuspended?.has(record.property)) {
+          pseudoSuspended.set(record.property, { value: state.after, priority: 'important' });
+          continue;
+        }
+        el.style.setProperty(record.property, state.after, 'important');
+      }
+    }
+  }
+
   /** 처음 손대기 전 상태로 모두 되돌린다(NFR-3). */
   restoreAll(): void {
     for (const [el, originals] of this.#originals) {
@@ -270,5 +309,6 @@ export class AppliedStyles {
     this.#originals.clear();
     this.#hadStyleAttribute.clear();
     this.#suspended.clear();
+    this.#previewSuspended = false;
   }
 }

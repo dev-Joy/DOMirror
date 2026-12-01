@@ -325,3 +325,35 @@ describe('EditTracker: 의사 상태 편집 분리·되돌리기·전송 경계 
   });
 });
 
+describe('EditTracker: 미리보기 일괄 토글 및 전송 중 잠금 (INT-025)', () => {
+  it('suspendPreview / resumePreview가 인라인 스타일과 pseudoSink.setEditsSuspended를 함께 전환하고 전송 중에는 무시한다', () => {
+    const suspendedEvents: boolean[] = [];
+    const tracker = new EditTracker({
+      setEdit: () => {},
+      removeEdit: () => {},
+      clearEdits: () => {},
+      setEditsSuspended: (suspended) => suspendedEvents.push(suspended),
+    });
+    const el = new FakeElement();
+    const log = tracker.edit([], el, ch(el, '0px', '20px'));
+
+    tracker.suspendPreview();
+    expect(el.decls.size).toBe(0);
+    expect(suspendedEvents).toEqual([true]);
+
+    tracker.resumePreview();
+    expect(el.decls.get(P)).toEqual({ value: '20px', priority: 'important' });
+    expect(suspendedEvents).toEqual([true, false]);
+
+    // 전송 중(sending=true)에는 토글을 무시한다 (E-7).
+    tracker.beginSend(log);
+    tracker.suspendPreview();
+    expect(el.decls.get(P)).toEqual({ value: '20px', priority: 'important' });
+    expect(suspendedEvents).toEqual([true, false]);
+
+    tracker.finishSend();
+    tracker.restoreAll();
+    expect(suspendedEvents).toEqual([true, false, false]);
+  });
+});
+

@@ -170,4 +170,26 @@ describe('PseudoStateController (INT-024 FR-3·FR-5·FR-7·NFR-4·E-5·E-9)', ()
     expect(attrs.has(PSEUDO_TARGET_ATTR)).toBe(false);
     expect(ctrl.getActive()).toBeNull();
   });
+
+  it('setEditsSuspended(true/false)는 미러 <style>을 유지한 채 편집 <style>만 일시 해제·재적용한다 (INT-025)', () => {
+    const { head, makeElement } = createFakeDom();
+    const { el } = makeElement();
+    const ctrl = new PseudoStateController();
+
+    ctrl.activate(el, ':hover', makeSnapshot());
+    ctrl.setEdit(el, ':hover', 'color', 'crimson');
+    expect(head.children).toHaveLength(2);
+
+    ctrl.setEditsSuspended(true);
+    expect(head.children).toHaveLength(1);
+    expect(head.children[0].hasAttribute(PSEUDO_MIRROR_ATTR)).toBe(true);
+
+    ctrl.setEditsSuspended(false);
+    expect(head.children).toHaveLength(2);
+    expect(head.children[1].hasAttribute(PSEUDO_EDIT_ATTR)).toBe(true);
+    expect(head.children[1].textContent).toContain('color: crimson !important;');
+
+    ctrl.dispose();
+    expect(head.children).toHaveLength(0);
+  });
 });

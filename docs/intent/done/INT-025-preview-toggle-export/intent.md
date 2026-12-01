@@ -1,7 +1,7 @@
 ---
 id: INT-025
 title: 원본↔변경 미리보기 일괄 토글과 변경 내역 파일 내보내기
-status: planned
+status: done
 priority: P2
 created: 2026-12-01
 updated: 2026-12-01
@@ -42,4 +42,15 @@ updated_at: 2026-12-01T17:36:12+09:00
 - [x] 내보내기 형식은? ① JSON만(스타일·콘텐츠 원본 레코드, 기계 처리용) ② CSS만(셀렉터별 선언 블록, 텍스트·삭제 변경은 주석) ③ JSON+CSS 둘 다 ④ ③+현재 AI 프롬프트 마크다운 파일. 권장안: ③ (기계용·사람용 모두, 프롬프트는 기존 복사로 충분) → 답변: ③ JSON(스타일·콘텐츠 원본 레코드)+CSS(셀렉터별 선언 블록, 텍스트·삭제 변경은 주석) 둘 다 (2026-12-01)
 
 ## 작업 (Tasks)
-- [ ] T-01 [P2] (착수 시 분해 예정)
+- [x] T-01 [P2] AppliedStyles·EditTracker·PseudoStateController 미리보기 일시 해제/복원 구현 및 단위 테스트 (Step 1) (2026-12-01)
+- [x] T-02 [P2] ContentPreviewer·ContentEditTracker 일괄 일시 해제/복원(INT-019 suspendRemove·reapplyAllRemoved 재사용) 구현 및 단위 테스트 (Step 2) (2026-12-01)
+- [x] T-03 [P2] export.ts JSON·CSS 직렬화 및 Blob 다운로드 모듈 신설 및 단위 테스트 (Step 3) (2026-12-01)
+- [x] T-04 [P2] panel.ts Changes 헤더 원본↔변경 토글·JSON·CSS 버튼 UI 및 상태 스타일 추가 (Step 4) (2026-12-01)
+- [x] T-05 [P2] content.ts EditSession E-7 순서 불변식·자동 복귀 4지점·토글·내보내기 연동 (Step 5) (2026-12-01)
+- [x] T-06 [P2] README.md 사용법·수동 체크리스트 갱신 및 Tier 2 전체 검증 (Step 6) (2026-12-01)
+
+## 결과
+- 완료일: 2026-12-01
+- `AppliedStyles`·`EditTracker`·`PseudoStateController`·`ContentPreviewer`·`ContentEditTracker` 미리보기 일괄 일시 해제/복원, `export.ts` JSON(화이트리스트·`props` 비노출)·CSS(셀렉터 그룹화·`*/` 이스케이프)·`Blob` 다운로드, `panel.ts`·`content.ts`(E-7 순서 불변식·자동 복귀 4지점)·`README.md`를 익스텐션 단독으로 구현했다(계약·설정·외부 의존성 변경 0건).
+- Tier 2 검증(`typecheck`·`oxlint` 0건·`vitest` 55파일 770건·`pnpm -r build`) Exit 0 및 정합성 게이트 `조건부-실행` 1-pass `PASS_WITH_NOTES`(요구 29/29·컨벤션 13/13 PASS, Chrome MV3 실브라우저 수동 확인 비차단 NOTE)를 통과했다.
+- 상세: [result.md](result.md)

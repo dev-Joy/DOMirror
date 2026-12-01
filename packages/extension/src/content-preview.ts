@@ -110,6 +110,7 @@ interface TextNodeSnapshot {
 interface TextElementState {
   nodes: TextNodeSnapshot[];
   original: string;
+  after: string;
 }
 
 interface RemoveElementState {
@@ -128,6 +129,7 @@ export class ContentPreviewer {
   readonly #textOriginals = new Map<ContentElement, TextNodeSnapshot[]>();
   readonly #removeOriginals = new Map<ContentElement, PrevInline>();
   readonly #hadStyleAttribute = new Map<ContentElement, boolean>();
+  #suspended = false;
 
   #restoreOptions(el: ContentElement): RestoreOptions {
     return { removeEmptyStyleAttribute: this.#hadStyleAttribute.get(el) === false };
@@ -147,7 +149,7 @@ export class ContentPreviewer {
       const original = snapshots.map((s) => s.original).join('');
       if (!this.#textOriginals.has(el)) this.#textOriginals.set(el, snapshots);
       if (!record) this.#textByKey.set(key, (record = new Map()));
-      state = { nodes: snapshots, original };
+      state = { nodes: snapshots, original, after };
       record.set(el, state);
     }
 
@@ -161,6 +163,7 @@ export class ContentPreviewer {
       return true;
     }
 
+    state.after = after;
     state.nodes[0].node.nodeValue = after;
     for (let i = 1; i < state.nodes.length; i++) state.nodes[i].node.nodeValue = '';
     return true;
@@ -219,6 +222,35 @@ export class ContentPreviewer {
     }
   }
 
+  /** 모든 미전송 텍스트·삭제 미리보기를 일시 해제해 원본으로 복원한다(INT-025, 멱등). */
+  suspendAll(): void {
+    if (this.#suspended) return;
+    this.#suspended = true;
+    for (const el of this.#removedElements.keys()) {
+      if (el.isConnected) this.suspendRemove(el);
+    }
+    for (const record of this.#textByKey.values()) {
+      for (const [el, state] of record) {
+        if (!el.isConnected) continue;
+        for (const s of state.nodes) s.node.nodeValue = s.original;
+      }
+    }
+  }
+
+  /** 일시 해제했던 미전송 텍스트·삭제 미리보기를 일괄 재적용한다(INT-025, 멱등). */
+  resumeAll(): void {
+    if (!this.#suspended) return;
+    this.#suspended = false;
+    for (const record of this.#textByKey.values()) {
+      for (const [el, state] of record) {
+        if (!el.isConnected) continue;
+        state.nodes[0].node.nodeValue = state.after;
+        for (let i = 1; i < state.nodes.length; i++) state.nodes[i].node.nodeValue = '';
+      }
+    }
+    this.reapplyAllRemoved();
+  }
+
   isRemoved(el: ContentElement): boolean {
     return this.#removedElements.has(el);
   }
@@ -232,13 +264,13 @@ export class ContentPreviewer {
     return [];
   }
 
-  /** 항목(key) 단위 원복. 문서에 연결된(`isConnected`) 요소만 복원한다(E-4). */
+  /** 항목(key) 단위 원복. 문서에 연결된(`isConnected`) 요소만 복원하며, 원본 보기 중에는 내부 맵만 정리한다(E-4·INT-025). */
   revert(key: string): void {
     const textRecord = this.#textByKey.get(key);
     if (textRecord) {
       this.#textByKey.delete(key);
       for (const [el, state] of textRecord) {
-        if (!el.isConnected) continue;
+        if (this.#suspended || !el.isConnected) continue;
         for (const s of state.nodes) s.node.nodeValue = s.original;
       }
     }
@@ -247,7 +279,7 @@ export class ContentPreviewer {
       this.#removeByKey.delete(key);
       for (const [el, state] of removeRecord) {
         this.#removedElements.delete(el);
-        if (!el.isConnected) continue;
+        if (this.#suspended || !el.isConnected) continue;
         restoreStyle(el, 'display', state.prev, this.#restoreOptions(el));
       }
     }
@@ -302,6 +334,7 @@ export class ContentPreviewer {
     this.#textOriginals.clear();
     this.#removeOriginals.clear();
     this.#hadStyleAttribute.clear();
+    this.#suspended = false;
   }
 }
 
@@ -385,6 +418,16 @@ export class ContentEditTracker {
 
   reapplyAllRemoved(): void {
     this.#previewer.reapplyAllRemoved();
+  }
+
+  suspendAll(): void {
+    if (this.#sending) return;
+    this.#previewer.suspendAll();
+  }
+
+  resumeAll(): void {
+    if (this.#sending) return;
+    this.#previewer.resumeAll();
   }
 
   restoreAll(): void {

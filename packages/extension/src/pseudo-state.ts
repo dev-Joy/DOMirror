@@ -43,6 +43,7 @@ export class PseudoStateController {
   #mirrorStyle: HTMLStyleElement | null = null;
   #editStyle: HTMLStyleElement | null = null;
   readonly #edits = new Map<Element, Map<PseudoState, Map<string, string>>>();
+  #editsSuspended = false;
   #seq = 0;
 
   /**
@@ -148,14 +149,22 @@ export class PseudoStateController {
     };
   }
 
+  /** 원본 보기 중 상태별 편집 오버라이드(`<style data-domirror-pseudo-edit>`)만 일시 해제·재적용한다(INT-025). */
+  setEditsSuspended(suspended: boolean): void {
+    if (this.#editsSuspended === suspended) return;
+    this.#editsSuspended = suspended;
+    this.#syncEditStyle();
+  }
+
   /** 세션 종료 시 활성 상태 해제와 편집 이력 초기화를 함께 수행한다(FR-7). */
   dispose(): void {
     this.deactivate();
     this.#edits.clear();
+    this.#editsSuspended = false;
   }
 
   #syncEditStyle(): void {
-    if (!this.#active) {
+    if (!this.#active || this.#editsSuspended) {
       this.#editStyle?.remove();
       this.#editStyle = null;
       return;

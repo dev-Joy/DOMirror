@@ -363,4 +363,124 @@ describe('EditTracker + ContentEditTracker 연동 (E-7, NFR-2)', () => {
     expect(otherRemoved.style.getPropertyValue('display')).toBe('inline-flex');
     expect(otherRemoved.style.getPropertyPriority('display')).toBe('');
   });
+
+  it('⑤ 다중 텍스트 노드 + 삭제 미리보기 3회 왕복 후 revertAll 시 100% 원복하며 멱등하다 (INT-025 AC-1·AC-2·E-3)', () => {
+    const n1 = new FakeTextNode('Hello ');
+    const n2 = new FakeTextNode('World');
+    const textEl = new FakeContentElement({ tagName: 'p', childNodes: [n1, n2] });
+    const rmEl = new FakeContentElement({ tagName: 'div', initialStyle: { display: 'grid' } });
+    const previewer = new ContentPreviewer();
+
+    previewer.applyText('txt-1', textEl, '안녕 DOMirror');
+    previewer.applyRemove('rm-1', rmEl);
+
+    for (let i = 0; i < 3; i++) {
+      previewer.suspendAll();
+      previewer.suspendAll(); // 멱등
+      expect(n1.nodeValue).toBe('Hello ');
+      expect(n2.nodeValue).toBe('World');
+      expect(rmEl.style.getPropertyValue('display')).toBe('grid');
+      expect(rmEl.style.getPropertyPriority('display')).toBe('');
+
+      previewer.resumeAll();
+      previewer.resumeAll(); // 멱등
+      expect(n1.nodeValue).toBe('안녕 DOMirror');
+      expect(n2.nodeValue).toBe('');
+      expect(rmEl.style.getPropertyValue('display')).toBe('none');
+      expect(rmEl.style.getPropertyPriority('display')).toBe('important');
+    }
+
+    previewer.revert('txt-1');
+    previewer.revert('rm-1');
+    expect(n1.nodeValue).toBe('Hello ');
+    expect(n2.nodeValue).toBe('World');
+    expect(rmEl.style.getPropertyValue('display')).toBe('grid');
+    expect(rmEl.style.getPropertyPriority('display')).toBe('');
+  });
+
+  it('⑥ E-7 스타일 display + 삭제 동일 요소 결합 왕복 3회 후 revertAll 시 원본 display로 복원된다 (INT-025 E-2)', () => {
+    const editTracker = new EditTracker();
+    const contentTracker = new ContentEditTracker();
+    const el = new FakeContentElement({ tagName: 'div', initialStyle: { display: 'inline-block' } });
+
+    let contentLog = contentTracker.removeElement([], el, makeRemoveChange('rm-1'));
+    let cssLog = editDisplayWhileRemoved(editTracker, contentTracker, [], el, 'flex', 'inline-block');
+
+    for (let i = 0; i < 3; i++) {
+      // 원본 보기: contentTracker.suspendAll() → editTracker.suspendPreview()
+      contentTracker.suspendAll();
+      editTracker.suspendPreview();
+      expect(el.style.getPropertyValue('display')).toBe('inline-block');
+      expect(el.style.getPropertyPriority('display')).toBe('');
+
+      // 변경 보기: editTracker.resumePreview() → contentTracker.resumeAll()
+      editTracker.resumePreview();
+      contentTracker.resumeAll();
+      expect(el.style.getPropertyValue('display')).toBe('none');
+      expect(el.style.getPropertyPriority('display')).toBe('important');
+    }
+
+    contentLog = contentTracker.revertAll(contentLog);
+    cssLog = editTracker.revertAll(cssLog);
+    expect(contentLog).toEqual([]);
+    expect(cssLog).toEqual([]);
+    expect(el.style.getPropertyValue('display')).toBe('inline-block');
+    expect(el.style.getPropertyPriority('display')).toBe('');
+  });
+
+  it('⑦ 원본 보기 중 삭제 항목을 개별 되돌리기해도 나머지 원본 표시가 깨지지 않고 재적용 시 CSS 편집값이 보인다 (INT-025 E-2+E-4)', () => {
+    const editTracker = new EditTracker();
+    const contentTracker = new ContentEditTracker();
+    const el = new FakeContentElement({ tagName: 'div', initialStyle: { display: 'block' } });
+
+    let contentLog = contentTracker.removeElement([], el, makeRemoveChange('rm-1'));
+    const cssLog = editDisplayWhileRemoved(editTracker, contentTracker, [], el, 'flex', 'block');
+
+    // 원본 보기 진입
+    contentTracker.suspendAll();
+    editTracker.suspendPreview();
+    expect(el.style.getPropertyValue('display')).toBe('block');
+
+    // 원본 보기 중 삭제 항목 개별 되돌리기: DOM은 원본(block)을 유지하고 내부 삭제 맵만 제거한다.
+    contentLog = contentTracker.revert(contentLog, 'rm-1');
+    expect(contentLog).toEqual([]);
+    expect(contentTracker.isRemoved(el)).toBe(false);
+    expect(el.style.getPropertyValue('display')).toBe('block');
+
+    // 변경 보기 복귀: CSS display: flex !important만 재적용된다.
+    editTracker.resumePreview();
+    contentTracker.resumeAll();
+    expect(el.style.getPropertyValue('display')).toBe('flex');
+    expect(el.style.getPropertyPriority('display')).toBe('important');
+
+    editTracker.revertAll(cssLog);
+    expect(el.style.getPropertyValue('display')).toBe('block');
+    expect(el.style.getPropertyPriority('display')).toBe('');
+  });
+
+  it('⑧ isConnected=false 요소는 suspendAll/resumeAll에서 안전하게 건너뛰고, sending 중에는 무시한다 (INT-025 E-1·E-7)', () => {
+    const n1 = new FakeTextNode('초기');
+    const detachedText = new FakeContentElement({ tagName: 'p', childNodes: [n1] });
+    const detachedRm = new FakeContentElement({ tagName: 'div' });
+    const previewer = new ContentPreviewer();
+
+    previewer.applyText('t1', detachedText, '변경');
+    previewer.applyRemove('r1', detachedRm);
+    detachedText.isConnected = false;
+    detachedRm.isConnected = false;
+
+    expect(() => previewer.suspendAll()).not.toThrow();
+    expect(n1.nodeValue).toBe('변경');
+    expect(detachedRm.style.getPropertyValue('display')).toBe('none');
+    expect(() => previewer.resumeAll()).not.toThrow();
+
+    // ContentEditTracker sending 중 무시
+    const tracker = new ContentEditTracker();
+    const el = new FakeContentElement({ tagName: 'div' });
+    const log = tracker.removeElement([], el, makeRemoveChange('rm-send'));
+    tracker.beginSend(log);
+    tracker.suspendAll();
+    expect(el.style.getPropertyValue('display')).toBe('none');
+    tracker.finishSend();
+  });
 });

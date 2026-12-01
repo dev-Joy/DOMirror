@@ -2,6 +2,19 @@
 
 이 파일은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따르며, `z_skill_git_commit`이 `main`/`master` 커밋 시 버전과 함께 자동 갱신합니다.
 
+## [0.1.83] - 2026-12-01
+
+### Added
+
+- 익스텐션 Changes 패널에 **원본 보기↔변경 보기** 일괄 토글 버튼 추가 (변경 내역을 유지한 채 스타일·의사 상태·텍스트·삭제 미리보기를 E-7 순서로 일시 해제·재적용, 원본 보기 중 새 편집·전송 시 자동 복귀)
+- 변경 내역을 외부 의존성 없이 브라우저 `Blob` 다운로드로 저장하는 **JSON·CSS 파일 내보내기**(`export.ts`) 및 패널 버튼 추가 (`props` 비노출, CSS 셀렉터별 그룹화 및 콘텐츠 주석 `*/` 이스케이프)
+- `applier`·`pseudo-state`·`edit-tracker`·`content-preview`·`export` 단위 테스트 보강 및 신설 (`INT-025`)
+
+### Changed
+
+- `README.md`에 원본↔변경 미리보기 일괄 토글 및 JSON·CSS 내보내기 사용법·수동 확인 체크리스트 추가
+- `INT-025` 완료 전이(`docs/intent/done/INT-025-preview-toggle-export/`) 및 `docs/intent/INDEX.md` 갱신
+
 ## [0.1.82] - 2026-12-01
 
 ### Added

@@ -53,6 +53,12 @@ import {
 import { readAuthoredMap, readBefore, readPseudoStyles } from './css-read.js';
 import { collectTokenNames, parseTokenRef, resolveTokens, TOKEN_VALUE_MAX } from './css-tokens.js';
 import { EditTracker } from './edit-tracker.js';
+import {
+  buildExportFilename,
+  serializeChangesCss,
+  serializeChangesJson,
+  triggerBlobDownload,
+} from './export.js';
 import { createExplodedView, EXPLODED_VIEW_CSS, type ExplodedView } from './exploded-view.js';
 import { collectDomFallbackLayers } from './layer-collect.js';
 import { normalizeLayerSnapshot } from './layer-model.js';
@@ -77,6 +83,7 @@ import {
   renderEditor,
   renderLocation,
   renderVerify,
+  type ExportFormat,
   type SelectionHighlight,
 } from './panel.js';
 import { createMeasureOverlay, MEASURE_CSS, type MeasureOverlay } from './overlay.js';
@@ -751,6 +758,7 @@ class EditSession {
     setEdit: (el, state, prop, value) => this.#pseudo.setEdit(el as unknown as Element, state, prop, value),
     removeEdit: (el, state, prop) => this.#pseudo.removeEdit(el as unknown as Element, state, prop),
     clearEdits: () => this.#pseudo.clearEdits(),
+    setEditsSuspended: (suspended) => this.#pseudo.setEditsSuspended(suspended),
   });
   /** 텍스트·요소 삭제 미리보기·전송 중 잠금과 내역 조정(INT-019). */
   readonly #contentTracker = new ContentEditTracker();
@@ -787,6 +795,8 @@ class EditSession {
   #submittingComment = false;
   #log: LocalChange[] = [];
   #contentLog: LocalContentChange[] = [];
+  /** 원본↔변경 일괄 토글 상태(true면 원본 보기 중, INT-025). */
+  #previewSuspended = false;
   /** 마지막 반영 확인 결과. 다음 반영 확인·전송·끄기 때까지 유지한다(FR-5). */
   #verify: VerifyItem[] = [];
   readonly #onRuntimeSynced?: (el: Element) => void;
@@ -1244,6 +1254,8 @@ class EditSession {
     captureTargets: CaptureTarget[];
     excluded: number;
   } {
+    const wasSuspended = this.#previewSuspended;
+    this.#resumePreviewIfNeeded();
     const changes = this.#tracker.beginSend(this.#log);
     const contentChanges = this.#contentTracker.beginSend(this.#contentLog);
     const captureTargets: CaptureTarget[] = [];
@@ -1257,6 +1269,7 @@ class EditSession {
     }
     // 보낼 항목이 있으면 tracker가 잠근다. 편집 필드·되돌리기 버튼을 비활성 상태로 다시 그린다.
     if (this.#isSending) this.#renderControls();
+    else if (wasSuspended) this.#renderChanges();
     const excluded = this.#log.length - changes.length + (this.#contentLog.length - contentChanges.length);
     return { changes, contentChanges, captureTargets, excluded };
   }
@@ -1365,6 +1378,7 @@ class EditSession {
     this.#verify = [];
     // 페이지 표시는 원복하고 내역은 저장소에 남긴다(NFR-3·E-6). 전송 기록도 함께 비운다(FR-6).
     // E-7: 삭제 숨김을 먼저 원복한 뒤 CSS 인라인을 원복해야 원본 display가 보장된다.
+    this.#previewSuspended = false;
     this.#pseudo.dispose();
     this.#pseudoAuthored = null;
     this.#contentTracker.restoreAll();
@@ -1401,6 +1415,7 @@ class EditSession {
       this.#panel.setStatus('error', '이 요소는 스타일을 편집할 수 없습니다.');
       return;
     }
+    this.#resumePreviewIfNeeded();
     const tokenName = parseTokenRef(value);
     const viewport = currentViewport(window.innerWidth);
     const activePseudo = this.#pseudo.getActive();
@@ -1481,6 +1496,7 @@ class EditSession {
       this.#panel.setStatus('error', '이 요소는 텍스트를 편집할 수 없습니다.');
       return;
     }
+    this.#resumePreviewIfNeeded();
     const { source, component, fallbackFrom } = this.#resolveChangeSource(el);
     const before = el.textContent ?? '';
     const change: LocalTextContentChange = {
@@ -1518,6 +1534,7 @@ class EditSession {
       this.#panel.setStatus('error', '이 요소는 삭제 미리보기를 적용할 수 없습니다.');
       return;
     }
+    this.#resumePreviewIfNeeded();
     if (this.#contentTracker.isRemoved(el as ContentElement)) return;
     const { source, component, fallbackFrom } = this.#resolveChangeSource(el);
     const change: LocalRemoveContentChange = {
@@ -1548,8 +1565,8 @@ class EditSession {
     const target = this.#log.find((c) => c.id === id);
     const next = this.#tracker.revert(this.#log, id);
     if (next === this.#log) return;
-    // E-7: display CSS 변경 되돌리기 후 삭제 추적 중인 모든 요소의 숨김을 다시 적용한다.
-    if (target?.property === 'display') this.#contentTracker.reapplyAllRemoved();
+    // E-7: display CSS 변경 되돌리기 후 삭제 추적 중인 모든 요소의 숨김을 다시 적용한다(원본 보기 중에는 건너뜀).
+    if (target?.property === 'display' && !this.#previewSuspended) this.#contentTracker.reapplyAllRemoved();
     this.#setLog(next);
     this.#renderEditor();
   }
@@ -1598,8 +1615,64 @@ class EditSession {
     this.#panel.setStatus('info', '편집한 요소가 페이지에서 교체되었습니다(새로고침·HMR). 변경 내역은 유지되지만 페이지 표시가 사라졌을 수 있습니다.');
   }
 
+  /** 원본 보기 중 새 편집·전송 시 자동으로 변경 보기로 복귀한다(INT-025 §10 Q1). */
+  #resumePreviewIfNeeded(): void {
+    if (!this.#previewSuspended) return;
+    this.#previewSuspended = false;
+    // E-7: 스타일 인라인 재적용 후 텍스트·삭제 숨김을 재적용해야 state.prev가 오염되지 않는다.
+    this.#tracker.resumePreview();
+    this.#contentTracker.resumeAll();
+  }
+
+  /** 변경 내역이 0건이 되면 원본 보기 상태를 해제한다(INT-025 FR-6·E-4). */
+  #resetPreviewIfEmpty(): void {
+    if (!this.#previewSuspended) return;
+    if (this.#log.length === 0 && this.#contentLog.length === 0) {
+      this.#previewSuspended = false;
+      this.#tracker.resumePreview();
+      this.#contentTracker.resumeAll();
+    }
+  }
+
+  /** 변경 내역을 유지한 채 모든 미전송 미리보기를 일괄 해제/재적용한다(INT-025 FR-1·FR-2). */
+  #togglePreview(): void {
+    if (this.#isSending) return;
+    if (this.#log.length === 0 && this.#contentLog.length === 0) return;
+    if (this.#previewSuspended) {
+      this.#previewSuspended = false;
+      // E-7: 변경 보기(재적용) — 스타일 인라인 재적용 → 텍스트·삭제 숨김 재적용
+      this.#tracker.resumePreview();
+      this.#contentTracker.resumeAll();
+      this.#panel.setStatus('info', '변경 미리보기를 다시 적용했습니다.');
+    } else {
+      this.#previewSuspended = true;
+      // E-7: 원본 보기(일시 해제) — 삭제 숨김·텍스트 원복 → 스타일 인라인 해제
+      this.#contentTracker.suspendAll();
+      this.#tracker.suspendPreview();
+      this.#panel.setStatus('info', '원본 보기 중입니다. 변경 내역은 유지됩니다.');
+    }
+    this.#renderChanges();
+    this.#renderEditor();
+  }
+
+  /** 현재 미전송 변경 내역을 JSON 또는 CSS 파일로 다운로드한다(INT-025 FR-3~5). */
+  #exportChanges(format: ExportFormat): void {
+    if (this.#log.length === 0 && this.#contentLog.length === 0) return;
+    const meta = { pageUrl: location.href };
+    const filename = buildExportFilename(format);
+    if (format === 'json') {
+      const content = serializeChangesJson(this.#log, this.#contentLog, meta);
+      triggerBlobDownload(content, 'application/json;charset=utf-8', filename);
+    } else {
+      const content = serializeChangesCss(this.#log, this.#contentLog, meta);
+      triggerBlobDownload(content, 'text/css;charset=utf-8', filename);
+    }
+    this.#panel.setStatus('info', `변경 내역을 ${filename}로 내보냈습니다.`);
+  }
+
   #setLog(next: LocalChange[], diff: LogDiff = diffLog(this.#log, next)): void {
     this.#log = next;
+    this.#resetPreviewIfEmpty();
     this.#renderChanges();
     this.#panel.refreshCopy();
     this.#sync.save(diff).catch((error: unknown) =>
@@ -1609,6 +1682,7 @@ class EditSession {
 
   #setContentLog(next: LocalContentChange[], diff: LogDiff = diffContentLog(this.#contentLog, next)): void {
     this.#contentLog = next;
+    this.#resetPreviewIfEmpty();
     this.#renderChanges();
     this.#panel.refreshCopy();
     this.#contentSync.save(diff).catch((error: unknown) =>
@@ -1670,9 +1744,12 @@ class EditSession {
         onRevert: (id) => this.#revert(id),
         onRevertAll: () => this.#revertAll(),
         onRevertContent: (id) => this.#revertContent(id),
+        onTogglePreview: () => this.#togglePreview(),
+        onExport: (format) => this.#exportChanges(format),
       },
       this.#isSending,
       this.#contentLog,
+      this.#previewSuspended,
     );
   }
 

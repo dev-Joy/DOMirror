@@ -10,6 +10,7 @@ export interface PseudoEditSink {
   setEdit(el: StyledElement, state: PseudoState, property: string, value: string): void;
   removeEdit(el: StyledElement, state: PseudoState, property: string): void;
   clearEdits(): void;
+  setEditsSuspended?(suspended: boolean): void;
 }
 
 interface PseudoKeyRecord {
@@ -168,9 +169,24 @@ export class EditTracker {
     this.#applied.resumeElement(el);
   }
 
+  /** 미전송 미리보기를 일시 해제한다(INT-025). 전송 중이면 무시한다. */
+  suspendPreview(): void {
+    if (this.#sending) return;
+    this.#applied.suspendPreview();
+    this.pseudoSink?.setEditsSuspended?.(true);
+  }
+
+  /** 일시 해제한 미전송 미리보기를 재적용한다(INT-025). 전송 중이면 무시한다. */
+  resumePreview(): void {
+    if (this.#sending) return;
+    this.#applied.resumePreview();
+    this.pseudoSink?.setEditsSuspended?.(false);
+  }
+
   restoreAll(): void {
     this.#applied.restoreAll();
     this.#pseudoByKey.clear();
     this.pseudoSink?.clearEdits();
+    this.pseudoSink?.setEditsSuspended?.(false);
   }
 }
