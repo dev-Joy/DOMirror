@@ -5,7 +5,7 @@ import type {
   ElementScreenshotInput,
 } from '@domirror/shared';
 import { describe, expect, it, vi } from 'vitest';
-import { handleSendCommentsMessage, handleSendMessage } from '../src/worker-handler.js';
+import { handleSendCommentsMessage, handleSendMessage, handleStatusMessage } from '../src/worker-handler.js';
 
 const sampleTarget: CaptureTarget = {
   targetType: 'change',
@@ -92,5 +92,17 @@ describe('worker-handler (INT-023 AC-3)', () => {
     });
 
     expect(captureElementScreenshots).not.toHaveBeenCalled();
+  });
+
+  it('domirror:status: getStatus 결과를 그대로 반환한다 (INT-026)', async () => {
+    const statusResult = {
+      ok: true as const,
+      status: { changes: [{ id: 'chg-1', status: 'in_progress' as const }], contentChanges: [], comments: [] },
+    };
+    const getStatus = vi.fn().mockResolvedValue(statusResult);
+
+    const result = await handleStatusMessage({ type: 'domirror:status', port: 47321 }, { getStatus });
+    expect(result).toEqual(statusResult);
+    expect(getStatus).toHaveBeenCalledWith(47321);
   });
 });

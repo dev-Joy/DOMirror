@@ -3,6 +3,9 @@ import {
   COMMENTS_PATH,
   CONTENT_CHANGES_PATH,
   SCREENSHOTS_PATH,
+  STATUS_PATH,
+  type ChangeStatus,
+  type CommentStatus,
   type ContentChangeInput,
   type ElementScreenshotInput,
   type PostChangesRequest,
@@ -12,6 +15,8 @@ import {
   type ScreenCommentInput,
   type SendChangesResult,
   type SendResult,
+  type StatusResponse,
+  type StatusResult,
   type StyleChangeInput,
 } from '@domirror/shared';
 
@@ -221,4 +226,66 @@ export async function postScreenshots(
   }
 
   return { ok: true, received: totalReceived };
+}
+
+function isChangeStatus(value: unknown): value is ChangeStatus {
+  return value === 'pending' || value === 'in_progress' || value === 'applied';
+}
+
+function isCommentStatus(value: unknown): value is CommentStatus {
+  return value === 'open' || value === 'in_progress' || value === 'resolved';
+}
+
+function isStatusEntry<S extends string>(
+  value: unknown,
+  check: (status: unknown) => status is S,
+): value is { id: string; status: S } {
+  if (!value || typeof value !== 'object') return false;
+  const item = value as { id?: unknown; status?: unknown };
+  return typeof item.id === 'string' && check(item.status);
+}
+
+function isStatusResponse(value: unknown): value is StatusResponse {
+  if (!value || typeof value !== 'object') return false;
+  const body = value as { changes?: unknown; contentChanges?: unknown; comments?: unknown };
+  return (
+    Array.isArray(body.changes) &&
+    body.changes.every((item) => isStatusEntry(item, isChangeStatus)) &&
+    Array.isArray(body.contentChanges) &&
+    body.contentChanges.every((item) => isStatusEntry(item, isChangeStatus)) &&
+    Array.isArray(body.comments) &&
+    body.comments.every((item) => isStatusEntry(item, isCommentStatus))
+  );
+}
+
+/** `GET http://127.0.0.1:<port>/status`. 예외를 던지지 않고 실패를 `{ ok: false, error }`로 반환한다(FR-9). */
+export async function getStatus(port: number, fetchImpl: typeof fetch = fetch): Promise<StatusResult> {
+  if (!isValidPort(port)) return { ok: false, error: `잘못된 포트: ${String(port)}` };
+
+  const endpoint = `http://127.0.0.1:${port}${STATUS_PATH}`;
+  let res: Response;
+  try {
+    res = await fetchImpl(endpoint, {
+      method: 'GET',
+      signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
+    });
+  } catch (error) {
+    return { ok: false, error: `서버에 연결할 수 없습니다(${endpoint}): ${errorMessage(error)}` };
+  }
+
+  if (!res.ok) {
+    const detail = await readServerError(res);
+    return { ok: false, error: `서버 오류 HTTP ${res.status}${detail ? `: ${detail}` : ''}` };
+  }
+
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch {
+    return { ok: false, error: '서버 응답을 해석할 수 없습니다' };
+  }
+  if (!isStatusResponse(body)) {
+    return { ok: false, error: '서버 응답 형식이 올바르지 않습니다' };
+  }
+  return { ok: true, status: body };
 }

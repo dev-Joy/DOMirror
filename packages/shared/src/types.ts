@@ -52,6 +52,10 @@ export interface Viewport {
 /** 지원하는 의사 상태 4종(INT-024). */
 export type PseudoState = (typeof PSEUDO_STATES)[number];
 
+export type ChangeStatus = 'pending' | 'in_progress' | 'applied';
+
+export type CommentStatus = 'open' | 'in_progress' | 'resolved';
+
 export interface StyleChange {
   id: string;
   source: {
@@ -79,7 +83,7 @@ export interface StyleChange {
   viewport?: Viewport;
   /** 편집 대상 의사 상태 (생략 시 기본 상태, INT-024). */
   pseudoState?: PseudoState;
-  status: 'pending' | 'applied';
+  status: ChangeStatus;
 }
 
 export interface ProtectedAreaWarning {
@@ -136,7 +140,7 @@ interface ContentChangeBase {
   createdAt: string;
   /** 변경 기록 시점의 뷰포트 폭과 기본 구간 이름(선택, INT-022). */
   viewport?: Viewport;
-  status: 'pending' | 'applied';
+  status: ChangeStatus;
 }
 
 export interface TextContentChange extends ContentChangeBase {
@@ -170,7 +174,7 @@ export interface ScreenComment {
   pageUrl: string;
   body: string;
   createdAt: string;
-  status: 'open' | 'resolved';
+  status: CommentStatus;
   /** 런타임(DevTools hook·fiber)에서 얻은 컴포넌트 정보. 없으면 생략한다(FR-9). */
   component?: ComponentRuntimeInfo;
 }
@@ -261,3 +265,16 @@ export interface PostScreenshotsRequest {
 export interface PostScreenshotsResponse {
   received: number;
 }
+
+export interface StatusResponse {
+  changes: { id: string; status: ChangeStatus }[];
+  contentChanges: { id: string; status: ChangeStatus }[];
+  comments: { id: string; status: CommentStatus }[];
+}
+
+export type ContentToWorkerStatusMessage = {
+  type: 'domirror:status';
+  port: number;
+};
+
+export type StatusResult = { ok: true; status: StatusResponse } | { ok: false; error: string };

@@ -7,6 +7,7 @@ import {
   HEALTH_PATH,
   MCP_PATH,
   SCREENSHOTS_PATH,
+  STATUS_PATH,
   type ContentChangeInput,
   type ElementScreenshotInput,
   type ScreenCommentInput,
@@ -15,6 +16,7 @@ import {
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CommentStore } from '../src/comment-store.js';
+import { HandoffHub } from '../src/handoff.js';
 import { createHttpServer, MAX_BODY_BYTES } from '../src/http.js';
 import { ChangeStore } from '../src/store.js';
 
@@ -27,6 +29,7 @@ interface RawResponse {
 let server: Server;
 let port: number;
 let commentStore: CommentStore;
+let handoff: HandoffHub;
 
 function raw(opts: { method: string; path: string; headers?: Record<string, string>; body?: string }): Promise<RawResponse> {
   return new Promise((resolve, reject) => {
@@ -83,7 +86,8 @@ const comment: ScreenCommentInput = {
 
 beforeAll(async () => {
   commentStore = new CommentStore();
-  server = createHttpServer({ store: new ChangeStore(), commentStore });
+  handoff = new HandoffHub();
+  server = createHttpServer({ store: new ChangeStore(), commentStore, handoff });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   port = (server.address() as AddressInfo).port;
 });
@@ -125,6 +129,8 @@ describe('domirror server (HTTP + MCP)', () => {
         'mark_changes_applied',
         'mark_comments_resolved',
         'mark_content_changes_applied',
+        'set_status',
+        'wait_for_handoff',
       ]);
 
       const listed = await client.callTool({ name: 'list_pending_changes', arguments: {} });
@@ -922,6 +928,199 @@ describe('domirror server (HTTP + MCP)', () => {
         arguments: { ids: ['chg-ps-hover', 'chg-ps-legacy'] },
       });
       expect(marked.structuredContent).toEqual({ applied: ['chg-ps-hover', 'chg-ps-legacy'], notFound: [] });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('GET /status: 200 id·status만 반환, 비허용 Origin/Host 403, CORS 헤더 없음 (INT-026 AC-7)', async () => {
+    const res = await raw({ method: 'GET', path: STATUS_PATH, headers: { Origin: EXTENSION_ORIGIN } });
+    expect(res.status).toBe(200);
+    expect(res.headers['access-control-allow-origin']).toBeUndefined();
+    const body = JSON.parse(res.body) as {
+      changes: Record<string, unknown>[];
+      contentChanges: Record<string, unknown>[];
+      comments: Record<string, unknown>[];
+    };
+    expect(Array.isArray(body.changes)).toBe(true);
+    expect(Array.isArray(body.contentChanges)).toBe(true);
+    expect(Array.isArray(body.comments)).toBe(true);
+    for (const item of [...body.changes, ...body.contentChanges, ...body.comments]) {
+      expect(Object.keys(item).sort()).toEqual(['id', 'status']);
+    }
+
+    expect((await raw({ method: 'GET', path: STATUS_PATH, headers: { Origin: 'http://localhost:3000' } })).status).toBe(403);
+    expect((await raw({ method: 'GET', path: STATUS_PATH, headers: { Host: 'evil.example' } })).status).toBe(403);
+  });
+
+  it('MCP set_status: style·content·comment 상태 전이, /health pending 감소, kind/status 불일치 거부 (INT-026 AC-4)', async () => {
+    const styleItem: StyleChangeInput = { ...change, id: 'chg-st-1' };
+    const contentItem: ContentChangeInput = {
+      id: 'cnt-st-1',
+      kind: 'remove',
+      source: { file: 'src/App.tsx', line: 10, column: 3, inherited: false },
+      selectorHint: 'div.old',
+      tag: 'div',
+      textPreview: 'old',
+      pageUrl: 'http://localhost:5173/',
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
+    const commentItem: ScreenCommentInput = { ...comment, id: 'cmt-st-1' };
+
+    expect((await postChanges(JSON.stringify({ changes: [styleItem] }), { Origin: EXTENSION_ORIGIN })).status).toBe(200);
+    expect((await postContentChanges(JSON.stringify({ changes: [contentItem] }), { Origin: EXTENSION_ORIGIN })).status).toBe(200);
+    expect((await postComments(JSON.stringify({ comments: [commentItem] }), { Origin: EXTENSION_ORIGIN })).status).toBe(200);
+
+    const client = new Client({ name: 'domirror-test', version: '0.0.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}${MCP_PATH}`)));
+    try {
+      const healthBefore = JSON.parse((await raw({ method: 'GET', path: HEALTH_PATH })).body) as { pending: number };
+      expect(healthBefore.pending).toBe(1);
+
+      const styleInProg = await client.callTool({
+        name: 'set_status',
+        arguments: { kind: 'style', ids: ['chg-st-1', 'missing'], status: 'in_progress' },
+      });
+      expect(styleInProg.isError).not.toBe(true);
+      expect(styleInProg.structuredContent).toEqual({ updated: ['chg-st-1'], notFound: ['missing'] });
+
+      const listedAfter = await client.callTool({ name: 'list_pending_changes', arguments: {} });
+      expect((listedAfter.structuredContent as { changes: { id: string }[] }).changes.map((c) => c.id)).not.toContain('chg-st-1');
+
+      const healthAfter = JSON.parse((await raw({ method: 'GET', path: HEALTH_PATH })).body) as { pending: number };
+      expect(healthAfter.pending).toBe(0);
+
+      const contentInProg = await client.callTool({
+        name: 'set_status',
+        arguments: { kind: 'content', ids: ['cnt-st-1'], status: 'in_progress' },
+      });
+      expect(contentInProg.structuredContent).toEqual({ updated: ['cnt-st-1'], notFound: [] });
+
+      const commentInProg = await client.callTool({
+        name: 'set_status',
+        arguments: { kind: 'comment', ids: ['cmt-st-1'], status: 'in_progress' },
+      });
+      expect(commentInProg.structuredContent).toEqual({ updated: ['cmt-st-1'], notFound: [] });
+
+      // GET /status에 in_progress 상태가 반영된다.
+      const statusBody = JSON.parse((await raw({ method: 'GET', path: STATUS_PATH })).body) as {
+        changes: { id: string; status: string }[];
+        contentChanges: { id: string; status: string }[];
+        comments: { id: string; status: string }[];
+      };
+      expect(statusBody.changes.find((c) => c.id === 'chg-st-1')?.status).toBe('in_progress');
+      expect(statusBody.contentChanges.find((c) => c.id === 'cnt-st-1')?.status).toBe('in_progress');
+      expect(statusBody.comments.find((c) => c.id === 'cmt-st-1')?.status).toBe('in_progress');
+
+      // kind/status 불일치 거부 (E-9)
+      const mismatch = await client.callTool({
+        name: 'set_status',
+        arguments: { kind: 'comment', ids: ['cmt-st-1'], status: 'applied' },
+      });
+      expect(mismatch.isError).toBe(true);
+
+      // 정리: 완료 처리
+      await client.callTool({ name: 'set_status', arguments: { kind: 'style', ids: ['chg-st-1'], status: 'applied' } });
+      await client.callTool({ name: 'set_status', arguments: { kind: 'content', ids: ['cnt-st-1'], status: 'applied' } });
+      await client.callTool({ name: 'set_status', arguments: { kind: 'comment', ids: ['cmt-st-1'], status: 'resolved' } });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('MCP wait_for_handoff: timeout·handoff·new_items·after 재생·300ms 병합·대기자 0 (INT-026 AC-5)', async () => {
+    const client = new Client({ name: 'domirror-test', version: '0.0.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}${MCP_PATH}`)));
+    try {
+      // 1) timeout
+      const timedOut = await client.callTool({
+        name: 'wait_for_handoff',
+        arguments: { timeoutSeconds: 1 },
+      });
+      expect(timedOut.isError).not.toBe(true);
+      const tOut = timedOut.structuredContent as {
+        reason: string;
+        cursor: number;
+        batch: { changes: number; contentChanges: number; comments: number };
+        truncated: boolean;
+      };
+      expect(tOut.reason).toBe('timeout');
+      expect(tOut.batch).toEqual({ changes: 0, contentChanges: 0, comments: 0 });
+      expect(tOut.truncated).toBe(false);
+      expect(handoff.waiterCount).toBe(0);
+
+      // 2) 대기 중 POST /changes + POST /content-changes 300ms 내 병합
+      const waitPromise = client.callTool({
+        name: 'wait_for_handoff',
+        arguments: { timeoutSeconds: 5 },
+      });
+      await new Promise((r) => setTimeout(r, 50));
+      await postChanges(JSON.stringify({ changes: [{ ...change, id: 'chg-wait-1' }] }), { Origin: EXTENSION_ORIGIN });
+      await postContentChanges(
+        JSON.stringify({
+          changes: [
+            {
+              id: 'cnt-wait-1',
+              kind: 'remove',
+              source: { file: 'src/App.tsx', line: 5, column: 2, inherited: false },
+              selectorHint: 'span.x',
+              tag: 'span',
+              textPreview: 'x',
+              pageUrl: 'http://localhost:5173/',
+              createdAt: '2026-12-01T00:00:00.000Z',
+            },
+          ],
+        }),
+        { Origin: EXTENSION_ORIGIN },
+      );
+
+      const merged = await waitPromise;
+      expect(merged.isError).not.toBe(true);
+      const mergedBody = merged.structuredContent as {
+        reason: string;
+        cursor: number;
+        batch: { changes: number; contentChanges: number; comments: number };
+        pending: { changes: number; contentChanges: number; comments: number };
+        truncated: boolean;
+      };
+      expect(mergedBody.reason).toBe('handoff');
+      expect(mergedBody.batch).toEqual({ changes: 1, contentChanges: 1, comments: 0 });
+      expect(mergedBody.pending.changes).toBeGreaterThanOrEqual(1);
+      expect(mergedBody.pending.contentChanges).toBeGreaterThanOrEqual(1);
+      expect(mergedBody.truncated).toBe(false);
+      expect(handoff.waiterCount).toBe(0);
+
+      // 3) POST /comments(신규 open) 후 after 커서로 즉시 new_items 재생
+      const cursorBeforeComment = mergedBody.cursor;
+      await postComments(JSON.stringify({ comments: [{ ...comment, id: 'cmt-wait-1' }] }), { Origin: EXTENSION_ORIGIN });
+
+      const replayed = await client.callTool({
+        name: 'wait_for_handoff',
+        arguments: { timeoutSeconds: 5, after: cursorBeforeComment },
+      });
+      expect(replayed.isError).not.toBe(true);
+      const replayBody = replayed.structuredContent as {
+        reason: string;
+        cursor: number;
+        batch: { changes: number; contentChanges: number; comments: number };
+        truncated: boolean;
+      };
+      expect(replayBody.reason).toBe('new_items');
+      expect(replayBody.batch).toEqual({ changes: 0, contentChanges: 0, comments: 1 });
+      expect(replayBody.truncated).toBe(false);
+      expect(handoff.waiterCount).toBe(0);
+
+      // 4) 범위 밖 인자 거부 (E-2)
+      const invalidTimeout = await client.callTool({
+        name: 'wait_for_handoff',
+        arguments: { timeoutSeconds: 61 },
+      });
+      expect(invalidTimeout.isError).toBe(true);
+
+      // 정리
+      await client.callTool({ name: 'set_status', arguments: { kind: 'style', ids: ['chg-wait-1'], status: 'applied' } });
+      await client.callTool({ name: 'set_status', arguments: { kind: 'content', ids: ['cnt-wait-1'], status: 'applied' } });
+      await client.callTool({ name: 'set_status', arguments: { kind: 'comment', ids: ['cmt-wait-1'], status: 'resolved' } });
     } finally {
       await client.close();
     }

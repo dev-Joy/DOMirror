@@ -1,4 +1,4 @@
-import { formatSourceLocation, type ScreenCommentInput, type SendResult } from '@domirror/shared';
+import { formatSourceLocation, type CommentStatus, type ScreenCommentInput, type SendResult } from '@domirror/shared';
 import { isComponentRuntimeInfo, LINE_UNVERIFIED, normalizeRuntimeInfo } from './runtime-format.js';
 import { toProjectPath } from './source-path.js';
 
@@ -12,15 +12,17 @@ export interface LocalComment extends ScreenCommentInput {
   send: CommentSendState;
   /** 실패 사유(`send === 'failed'`일 때). */
   error?: string;
+  /** 서버 처리 상태(로컬 표시 전용, 전송 계약 제외, FR-12). */
+  serverStatus?: CommentStatus;
 }
 
 export function addComment(list: readonly LocalComment[], comment: LocalComment): LocalComment[] {
   return [...list, comment];
 }
 
-/** 서버 전송용: 로컬 필드(send·error)를 뺀다. */
+/** 서버 전송용: 로컬 필드(send·error·serverStatus)를 뺀다. */
 export function toSendable(comment: LocalComment): ScreenCommentInput {
-  const { send: _send, error: _error, ...rest } = comment;
+  const { send: _send, error: _error, serverStatus: _serverStatus, ...rest } = comment;
   return rest;
 }
 
@@ -61,15 +63,40 @@ export function finishCommentSend(
 }
 
 const SEND_STATES: readonly string[] = ['pending', 'sending', 'sent', 'failed'];
+const COMMENT_STATUSES: readonly string[] = ['open', 'in_progress', 'resolved'];
+
+function isCommentStatus(value: unknown): value is CommentStatus {
+  return typeof value === 'string' && COMMENT_STATUSES.includes(value);
+}
+
+/** 서버 `/status` 코멘트 목록으로 로컬 코멘트의 `serverStatus`를 갱신한다(FR-12·E-12). */
+export function mergeCommentServerStatus(
+  list: readonly LocalComment[],
+  serverComments: readonly { id: string; status: CommentStatus }[],
+): { list: LocalComment[]; changed: boolean } {
+  const byId = new Map<string, CommentStatus>();
+  for (const item of serverComments) byId.set(item.id, item.status);
+
+  let changed = false;
+  const next = list.map((c) => {
+    if (c.send !== 'sent') return c;
+    const status = byId.get(c.id);
+    if (status === undefined || c.serverStatus === status) return c;
+    changed = true;
+    return { ...c, serverStatus: status };
+  });
+  return { list: next, changed };
+}
 
 /** 저장소에서 읽은 값을 복원한다. 형식이 맞지 않는 값은 버리고, 끝나지 않은 전송은 실패로 표시하며 경로를 정규화한다(E-5·E-6·INT-017). */
 export function normalizeLoaded(entries: readonly unknown[], root?: string | null): LocalComment[] {
   return entries.filter(isLocalComment).map(stripInvalidComponent).map((c) => {
-    const { error: _error, ...rest } = c;
+    const { error: _error, serverStatus: rawServerStatus, ...rest } = c;
     const normalized = {
       ...rest,
       source: { ...rest.source, file: toProjectPath(rest.source.file, root) },
       ...(rest.component ? { component: normalizeRuntimeInfo(rest.component, root) } : {}),
+      ...(isCommentStatus(rawServerStatus) ? { serverStatus: rawServerStatus } : {}),
     };
     if (c.send === 'pending' || c.send === 'sending') return { ...normalized, send: 'failed' as const };
     if (c.send === 'failed') {

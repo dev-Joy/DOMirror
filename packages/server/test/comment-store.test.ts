@@ -71,4 +71,28 @@ describe('CommentStore', () => {
     expect(store.count()).toBe(1);
     expect(store.markResolved(['a'])).toEqual({ resolved: ['a'], notFound: [] });
   });
+
+  it('setStatus는 in_progress 전환·open 복귀·미존재 notFound·중복 제거를 처리한다 (INT-026 AC-2)', () => {
+    const store = new CommentStore();
+    store.upsert([comment('a'), comment('b')]);
+
+    expect(store.setStatus(['a', 'a', 'missing'], 'in_progress')).toEqual({
+      updated: ['a'],
+      notFound: ['missing'],
+    });
+    expect(store.listOpen().map((c) => c.id)).toEqual(['b']);
+    expect(store.getStatus('a')).toBe('in_progress');
+    expect(store.getStatus('missing')).toBeUndefined();
+    expect(store.listStatuses()).toEqual([
+      { id: 'a', status: 'in_progress' },
+      { id: 'b', status: 'open' },
+    ]);
+
+    // in_progress 코멘트에 같은 id를 재전송해도 status를 유지한다 (E-8)
+    store.upsert([comment('a', '수정 본문')]);
+    expect(store.getStatus('a')).toBe('in_progress');
+
+    expect(store.setStatus(['a'], 'open')).toEqual({ updated: ['a'], notFound: [] });
+    expect(store.listOpen().map((c) => c.id)).toEqual(['a', 'b']);
+  });
 });

@@ -1,4 +1,4 @@
-import { formatSourceLocation, type ScreenCommentInput } from '@domirror/shared';
+import { formatSourceLocation, type CommentStatus, type ScreenCommentInput } from '@domirror/shared';
 import { commentWhere, type CommentSendState, type LocalComment } from './comment-log.js';
 import { button, line } from './panel.js';
 import { sameSourceSelector } from './source-locator.js';
@@ -201,6 +201,7 @@ export interface CommentListItem {
   sameSource: number;
   send: CommentSendState;
   error?: string;
+  serverStatus?: CommentStatus;
 }
 
 function badge(text: string): HTMLSpanElement {
@@ -238,7 +239,14 @@ export function renderCommentList(
 
     const body = document.createElement('div');
     body.className = 'comment-body';
-    const text = item.send === 'failed' && item.error ? `전송 실패: ${item.error}` : STATE_TEXT[item.send];
+    const text =
+      item.send === 'failed' && item.error
+        ? `전송 실패: ${item.error}`
+        : item.send === 'sent' && item.serverStatus === 'in_progress'
+          ? '전송 완료 · 처리 중'
+          : item.send === 'sent' && item.serverStatus === 'resolved'
+            ? '전송 완료 · 처리 완료'
+            : STATE_TEXT[item.send];
     const stateLine = line('comment-state', text);
     stateLine.dataset.kind = item.send === 'failed' ? 'error' : item.send === 'sent' ? 'ok' : 'info';
     body.append(line('comment-where', item.where), line('comment-preview', item.preview), stateLine);

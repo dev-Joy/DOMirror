@@ -1,6 +1,6 @@
-import type { SendChangesResult, WorkerToContentMessage } from '@domirror/shared';
-import { isSendCommentsMessage, isSendMessage } from './message-guard.js';
-import { handleSendCommentsMessage, handleSendMessage } from './worker-handler.js';
+import type { SendChangesResult, StatusResult, WorkerToContentMessage } from '@domirror/shared';
+import { isSendCommentsMessage, isSendMessage, isStatusMessage } from './message-guard.js';
+import { handleSendCommentsMessage, handleSendMessage, handleStatusMessage } from './worker-handler.js';
 
 const TOP_FRAME = 0;
 
@@ -34,22 +34,31 @@ async function toggleOrInject(tabId: number): Promise<void> {
   }
 }
 
-chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse: (result: SendChangesResult) => void) => {
-  if (sender.id !== chrome.runtime.id) return false;
+chrome.runtime.onMessage.addListener(
+  (message: unknown, sender, sendResponse: (result: SendChangesResult | StatusResult) => void) => {
+    if (sender.id !== chrome.runtime.id) return false;
 
-  if (isSendMessage(message)) {
-    handleSendMessage(message, sender.tab?.windowId)
-      .then(sendResponse)
-      .catch((error: unknown) => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }));
-    return true; // 비동기 응답
-  }
+    if (isSendMessage(message)) {
+      handleSendMessage(message, sender.tab?.windowId)
+        .then(sendResponse)
+        .catch((error: unknown) => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }));
+      return true; // 비동기 응답
+    }
 
-  if (isSendCommentsMessage(message)) {
-    handleSendCommentsMessage(message, sender.tab?.windowId)
-      .then(sendResponse)
-      .catch((error: unknown) => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }));
-    return true; // 비동기 응답
-  }
+    if (isSendCommentsMessage(message)) {
+      handleSendCommentsMessage(message, sender.tab?.windowId)
+        .then(sendResponse)
+        .catch((error: unknown) => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }));
+      return true; // 비동기 응답
+    }
 
-  return false;
-});
+    if (isStatusMessage(message)) {
+      handleStatusMessage(message)
+        .then(sendResponse)
+        .catch((error: unknown) => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }));
+      return true; // 비동기 응답
+    }
+
+    return false;
+  },
+);

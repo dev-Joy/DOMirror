@@ -2,10 +2,12 @@ import type {
   CaptureTarget,
   ContentToWorkerCommentsMessage,
   ContentToWorkerMessage,
+  ContentToWorkerStatusMessage,
   SendChangesResult,
   SendResult,
+  StatusResult,
 } from '@domirror/shared';
-import { postComments, postScreenshots, sendAllChanges } from './relay.js';
+import { getStatus, postComments, postScreenshots, sendAllChanges } from './relay.js';
 import { captureElementScreenshots } from './screenshot.js';
 
 export interface WorkerHandlerDeps {
@@ -13,6 +15,7 @@ export interface WorkerHandlerDeps {
   postComments?: typeof postComments;
   captureElementScreenshots?: typeof captureElementScreenshots;
   postScreenshots?: typeof postScreenshots;
+  getStatus?: typeof getStatus;
 }
 
 async function captureAndRelayScreenshots(
@@ -59,4 +62,13 @@ export async function handleSendCommentsMessage(
     captureAndRelayScreenshots(message.port, windowId, message.captureTargets, deps),
   ]);
   return result;
+}
+
+/** `domirror:status` 처리: 서버 `GET /status` 조회 결과를 반환한다(FR-9). */
+export async function handleStatusMessage(
+  message: ContentToWorkerStatusMessage,
+  deps: WorkerHandlerDeps = {},
+): Promise<StatusResult> {
+  const fetchStatus = deps.getStatus ?? getStatus;
+  return fetchStatus(message.port);
 }

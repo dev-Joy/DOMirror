@@ -2,6 +2,19 @@
 
 이 파일은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따르며, `z_skill_git_commit`이 `main`/`master` 커밋 시 버전과 함께 자동 갱신합니다.
 
+## [0.1.84] - 2026-12-01
+
+### Added
+
+- 스타일·콘텐츠 변경(`pending`/`in_progress`/`applied`) 및 코멘트(`open`/`in_progress`/`resolved`) 처리 상태 3단계 추가 (`@domirror/shared`, `@domirror/server`)
+- `HandoffHub` 이벤트 허브 및 MCP 도구 2종(`set_status`, `wait_for_handoff`) 추가
+- 로컬 서버 `GET /status` 엔드포인트 및 익스텐션 상태 조회 경로(`relay.getStatus`, `service-worker` 분기) 추가
+- 익스텐션 변경 내역 헤드 상태 요약 배지(`처리 대기 n · 처리 중 n · 완료 n`), 코멘트 처리 상태 표시(`전송 완료 · 처리 중`, `전송 완료 · 처리 완료`), 5초 자동 폴링 추가
+
+### Changed
+
+- `README.md` MCP 도구 표(9종), 상태 3단계·핸드오프 권장 흐름, `GET /status` 및 코멘트 상태 안내 보강
+
 ## [0.1.83] - 2026-12-01
 
 ### Added

@@ -5,6 +5,7 @@ import {
   commentWhere,
   commentsForPage,
   finishCommentSend,
+  mergeCommentServerStatus,
   normalizeLoaded,
   preview,
   toSendable,
@@ -40,11 +41,14 @@ describe('addComment', () => {
 });
 
 describe('toSendable', () => {
-  it('로컬 필드(send·error)를 뺀다', () => {
-    const sendable = toSendable(comment({ send: 'failed', error: '서버에 연결할 수 없습니다' }));
+  it('로컬 필드(send·error·serverStatus)를 뺀다', () => {
+    const sendable = toSendable(
+      comment({ send: 'failed', error: '서버에 연결할 수 없습니다', serverStatus: 'in_progress' }),
+    );
 
     expect(sendable).not.toHaveProperty('send');
     expect(sendable).not.toHaveProperty('error');
+    expect(sendable).not.toHaveProperty('serverStatus');
     expect(sendable).toEqual({
       id: 'cmt-1',
       source: SOURCE,
@@ -218,6 +222,51 @@ describe('normalizeLoaded', () => {
     const withRoot = normalizeLoaded([rootComment], '/Users/dev/project');
     expect(withRoot[0]!.source.file).toBe('pages/Home.tsx');
     expect(withRoot[0]!.component?.definition?.file).toBe('pages/Home.tsx');
+  });
+
+  it('유효한 serverStatus만 보존하고 잘못된 값은 버린다', () => {
+    const entries = [
+      comment({ id: 'ok-open', send: 'sent', serverStatus: 'open' }),
+      comment({ id: 'ok-prog', send: 'sent', serverStatus: 'in_progress' }),
+      comment({ id: 'ok-res', send: 'sent', serverStatus: 'resolved' }),
+      { ...comment({ id: 'bad', send: 'sent' }), serverStatus: 'applied' },
+    ];
+
+    const next = normalizeLoaded(entries);
+
+    expect(next.find((c) => c.id === 'ok-open')?.serverStatus).toBe('open');
+    expect(next.find((c) => c.id === 'ok-prog')?.serverStatus).toBe('in_progress');
+    expect(next.find((c) => c.id === 'ok-res')?.serverStatus).toBe('resolved');
+    expect(next.find((c) => c.id === 'bad')).not.toHaveProperty('serverStatus');
+  });
+});
+
+describe('mergeCommentServerStatus', () => {
+  it('sent 코멘트만 서버 상태로 갱신하고 서버 미존재 id는 기존 상태를 유지한다(E-12)', () => {
+    const list = [
+      comment({ id: 'c-sent', send: 'sent' }),
+      comment({ id: 'c-pending', send: 'pending' }),
+      comment({ id: 'c-missing', send: 'sent', serverStatus: 'in_progress' }),
+    ];
+
+    const merged = mergeCommentServerStatus(list, [
+      { id: 'c-sent', status: 'in_progress' },
+      { id: 'c-pending', status: 'resolved' },
+    ]);
+
+    expect(merged.changed).toBe(true);
+    expect(merged.list.find((c) => c.id === 'c-sent')?.serverStatus).toBe('in_progress');
+    expect(merged.list.find((c) => c.id === 'c-pending')?.serverStatus).toBeUndefined();
+    expect(merged.list.find((c) => c.id === 'c-missing')?.serverStatus).toBe('in_progress');
+  });
+
+  it('변경된 항목이 없으면 changed: false를 반환한다', () => {
+    const list = [comment({ id: 'c-1', send: 'sent', serverStatus: 'resolved' })];
+
+    const merged = mergeCommentServerStatus(list, [{ id: 'c-1', status: 'resolved' }]);
+
+    expect(merged.changed).toBe(false);
+    expect(merged.list).toEqual(list);
   });
 });
 

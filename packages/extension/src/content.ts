@@ -7,10 +7,12 @@ import {
   type ContentChangeInput,
   type ContentToWorkerCommentsMessage,
   type ContentToWorkerMessage,
+  type ContentToWorkerStatusMessage,
   type PseudoState,
   type ScreenCommentInput,
   type SendChangesResult,
   type SendResult,
+  type StatusResult,
   type StyleChangeInput,
 } from '@domirror/shared';
 import { changeKey, diffLog, mergeLoaded, restoreStale, type LocalChange } from './change-log.js';
@@ -35,6 +37,7 @@ import {
   beginCommentSend,
   commentsForPage,
   finishCommentSend,
+  mergeCommentServerStatus,
   normalizeLoaded,
   preview,
   type LocalComment,
@@ -90,6 +93,12 @@ import { createMeasureOverlay, MEASURE_CSS, type MeasureOverlay } from './overla
 import { createPicker, elementBlockedReason, PICKER_CSS, type BlockedReason, type Picker } from './picker.js';
 import { buildPrompt, changesPromptInput, copyStatusText, type PromptInput } from './prompt.js';
 import { EDITABLE_PROPERTIES } from './properties.js';
+import {
+  reconcileSentChangeStatus,
+  shouldContinueStatusPoll,
+  STATUS_POLL_INTERVAL_MS,
+  type SentStatusSummary,
+} from './status-tracker.js';
 import {
   createLivePollController,
   createPropsInspector,
@@ -253,6 +262,8 @@ interface Panel {
   refreshCopy(): void;
   /** 코멘트를 서비스 워커로 보낸다(FR-3·E-5). 실패는 상태 문구로만 알린다. */
   sendComments(ids: readonly string[]): Promise<void>;
+  /** 서버 처리 상태(`GET /status`)를 서비스 워커를 통해 조회한다(FR-9·FR-10). */
+  fetchStatus(): Promise<StatusResult>;
   /** 3D 레이어 토글 버튼 활성 상태를 동기화한다(INT-014 FR-1). */
   setExplodedActive(active: boolean): void;
   /** 비-React 페이지에서는 트리 탭을 비활성화하고 사유 툴팁을 표시한다(INT-015 FR-1). */
@@ -658,6 +669,20 @@ function createPanel(handlers: SendHandlers): Panel {
     else setStatus('error', `코멘트 전송 실패 (포트 ${port}): ${result.error}`);
   };
 
+  /** 서버 처리 상태 조회(`GET /status`, FR-9·FR-10). 실패해도 예외를 던지지 않는다. */
+  const fetchStatus = async (): Promise<StatusResult> => {
+    if (disposed) return { ok: false, error: '패널이 닫혔습니다' };
+    const port = readPort();
+    if (port === null) return { ok: false, error: '잘못된 포트입니다' };
+    const message: ContentToWorkerStatusMessage = { type: 'domirror:status', port };
+    try {
+      const response = (await chrome.runtime.sendMessage(message)) as StatusResult | undefined;
+      return response ?? { ok: false, error: '익스텐션 응답이 없습니다' };
+    } catch (error) {
+      return { ok: false, error: errorMessage(error) };
+    }
+  };
+
   const onExplodedClick = (): void => handlers.onToggleExploded();
   const setExplodedActive = (active: boolean): void => {
     if (disposed) return;
@@ -715,6 +740,7 @@ function createPanel(handlers: SendHandlers): Panel {
     refreshVerify: syncVerify,
     refreshCopy: syncCopy,
     sendComments,
+    fetchStatus,
     setExplodedActive,
     setTreeTabEnabled,
     setActiveTab,
@@ -807,6 +833,13 @@ class EditSession {
   readonly #onVisibilityChange = (): void => {
     if (!this.#disposed && !document.hidden && this.#livePoll.isRunning()) void this.#refreshPropsOnly();
   };
+  /** 이 탭 세션에서 보낸 스타일·콘텐츠 변경 id 집합(메모리 전용, FR-10·FR-11). */
+  #sentChangeIds = new Set<string>();
+  /** 서버 `/status`에서 집계한 보낸 변경 상태 요약(FR-11). */
+  #sentStatusSummary: SentStatusSummary | null = null;
+  /** 서버 상태 5초 폴링 타이머(FR-10). */
+  #statusPollTimer: ReturnType<typeof setInterval> | null = null;
+  #statusPollInFlight = false;
   /** origin별 사용자 설정 프로젝트 루트(INT-017 FR-6). */
   #root: string | null = null;
   #rootEdited = false;
@@ -877,6 +910,7 @@ class EditSession {
         this.#comments = [...normalizeLoaded(entries, root).filter((c) => !currentIds.has(c.id)), ...this.#comments];
         this.#renderComments();
         this.#renderCommentForm();
+        void this.#pollStatusOnce();
       })
       .catch((error: unknown) => this.#panel.setStatus('error', `코멘트를 불러오지 못했습니다: ${errorMessage(error)}`));
 
@@ -1319,6 +1353,27 @@ class EditSession {
     if (sentContent.length > 0) {
       this.#setContentLog(this.#contentTracker.endSend(this.#contentLog, sentContent));
     }
+    if (sent.length > 0 || sentContent.length > 0) {
+      let added = 0;
+      for (const item of sent) {
+        if (!this.#sentChangeIds.has(item.id)) added += 1;
+        this.#sentChangeIds.add(item.id);
+      }
+      for (const item of sentContent) {
+        if (!this.#sentChangeIds.has(item.id)) added += 1;
+        this.#sentChangeIds.add(item.id);
+      }
+      if (added > 0 || this.#sentStatusSummary === null) {
+        const prev = this.#sentStatusSummary;
+        this.#sentStatusSummary = {
+          pending: (prev?.pending ?? 0) + (added > 0 ? added : sent.length + sentContent.length),
+          inProgress: prev?.inProgress ?? 0,
+          applied: prev?.applied ?? 0,
+        };
+      }
+      this.#renderChanges();
+      void this.#pollStatusOnce();
+    }
   }
 
   /** 반영 확인(FR-3·FR-4). 전송 중이면 null이고 상태를 바꾸지 않는다(E-1). */
@@ -1363,10 +1418,14 @@ class EditSession {
   finishCommentSend(ids: readonly string[], result: SendResult): void {
     if (this.#disposed) return;
     this.#setComments(finishCommentSend(this.#comments, ids, result));
+    if (result.ok) void this.#pollStatusOnce();
   }
 
   dispose(): void {
     this.#disposed = true;
+    this.#stopStatusPoll();
+    this.#sentChangeIds.clear();
+    this.#sentStatusSummary = null;
     this.#livePoll.dispose();
     this.#propsInspector.dispose();
     document.removeEventListener('visibilitychange', this.#onVisibilityChange);
@@ -1750,7 +1809,74 @@ class EditSession {
       this.#isSending,
       this.#contentLog,
       this.#previewSuspended,
+      this.#sentStatusSummary,
     );
+  }
+
+  /** 서버 `/status` 1회 조회 및 5초 폴링 제어(FR-10·FR-11·FR-12·E-11). 실패는 UI에 표시하지 않는다. */
+  async #pollStatusOnce(): Promise<void> {
+    if (this.#disposed || this.#statusPollInFlight) return;
+    if (this.#sentChangeIds.size === 0 && !this.#comments.some((c) => c.send === 'sent')) {
+      this.#stopStatusPoll();
+      return;
+    }
+    this.#statusPollInFlight = true;
+    const trackedSnapshot = new Set(this.#sentChangeIds);
+    try {
+      const result = await this.#panel.fetchStatus();
+      if (this.#disposed) return;
+      if (result.ok) {
+        if (trackedSnapshot.size > 0 || this.#sentChangeIds.size > 0) {
+          const { nextIds, summary } = reconcileSentChangeStatus(trackedSnapshot, result.status);
+          for (const id of this.#sentChangeIds) {
+            if (!trackedSnapshot.has(id)) {
+              nextIds.add(id);
+              summary.pending += 1;
+            }
+          }
+          this.#sentChangeIds = nextIds;
+          this.#sentStatusSummary = nextIds.size > 0 ? summary : null;
+          this.#renderChanges();
+        }
+        const merged = mergeCommentServerStatus(this.#comments, result.status.comments);
+        if (merged.changed) {
+          this.#comments = merged.list;
+          this.#renderComments();
+          this.#saveComments();
+        }
+      }
+      this.#syncStatusPollTimer();
+    } finally {
+      this.#statusPollInFlight = false;
+    }
+  }
+
+  #syncStatusPollTimer(): void {
+    if (this.#disposed) {
+      this.#stopStatusPoll();
+      return;
+    }
+    const keepPolling = shouldContinueStatusPoll(
+      this.#sentStatusSummary,
+      this.#comments,
+      this.#sentChangeIds.size,
+    );
+    if (keepPolling) {
+      if (this.#statusPollTimer === null) {
+        this.#statusPollTimer = setInterval(() => {
+          void this.#pollStatusOnce();
+        }, STATUS_POLL_INTERVAL_MS);
+      }
+    } else {
+      this.#stopStatusPoll();
+    }
+  }
+
+  #stopStatusPoll(): void {
+    if (this.#statusPollTimer !== null) {
+      clearInterval(this.#statusPollTimer);
+      this.#statusPollTimer = null;
+    }
   }
 
   #renderVerify(): void {
@@ -1862,6 +1988,7 @@ class EditSession {
       sameSource: countSameSource(formatSourceLocation(c.source)),
       send: c.send,
       error: c.error,
+      serverStatus: c.serverStatus,
     }));
     renderCommentList(this.#commentList, items, { onResend: (id) => void this.#panel.sendComments([id]) });
     this.#pins.update(page, this.#commentAnchors);

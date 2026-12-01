@@ -6,15 +6,18 @@ import {
   HEALTH_PATH,
   MCP_PATH,
   SCREENSHOTS_PATH,
+  STATUS_PATH,
   type HealthResponse,
   type PostChangesResponse,
   type PostCommentsResponse,
   type PostScreenshotsResponse,
+  type StatusResponse,
 } from '@domirror/shared';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { localhostHostValidation, toNodeHandler } from '@modelcontextprotocol/node';
 import type { CommentStore } from './comment-store.js';
 import { ContentChangeStore } from './content-store.js';
+import { HandoffHub } from './handoff.js';
 import { createMcpFactory, SERVER_NAME, SERVER_VERSION } from './mcp.js';
 import { isOriginAllowed } from './origin.js';
 import {
@@ -97,7 +100,12 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
   }
 }
 
-async function handlePostChanges(req: IncomingMessage, res: ServerResponse, store: ChangeStore): Promise<void> {
+async function handlePostChanges(
+  req: IncomingMessage,
+  res: ServerResponse,
+  store: ChangeStore,
+  handoff: HandoffHub,
+): Promise<void> {
   const parsed = PostChangesRequestSchema.safeParse(await readJson(req));
   if (!parsed.success) {
     sendJson(res, 400, { error: 'Invalid request body', issues: parsed.error.issues });
@@ -105,10 +113,18 @@ async function handlePostChanges(req: IncomingMessage, res: ServerResponse, stor
   }
 
   const ids = store.upsert(parsed.data.changes);
+  if (ids.length > 0) {
+    handoff.publish('handoff', { changes: ids.length, contentChanges: 0, comments: 0 });
+  }
   sendJson(res, 200, { accepted: ids.length, ids } satisfies PostChangesResponse);
 }
 
-async function handlePostComments(req: IncomingMessage, res: ServerResponse, store: CommentStore): Promise<void> {
+async function handlePostComments(
+  req: IncomingMessage,
+  res: ServerResponse,
+  store: CommentStore,
+  handoff: HandoffHub,
+): Promise<void> {
   const parsed = PostCommentsRequestSchema.safeParse(await readJson(req));
   if (!parsed.success) {
     sendJson(res, 400, { error: 'Invalid request body', issues: parsed.error.issues });
@@ -116,6 +132,13 @@ async function handlePostComments(req: IncomingMessage, res: ServerResponse, sto
   }
 
   const ids = store.upsert(parsed.data.comments);
+  let openCount = 0;
+  for (const id of new Set(ids)) {
+    if (store.getStatus(id) === 'open') openCount += 1;
+  }
+  if (openCount > 0) {
+    handoff.publish('new_items', { changes: 0, contentChanges: 0, comments: openCount });
+  }
   sendJson(res, 200, { accepted: ids.length, ids } satisfies PostCommentsResponse);
 }
 
@@ -123,6 +146,7 @@ async function handlePostContentChanges(
   req: IncomingMessage,
   res: ServerResponse,
   store: ContentChangeStore,
+  handoff: HandoffHub,
 ): Promise<void> {
   const parsed = PostContentChangesRequestSchema.safeParse(await readJson(req));
   if (!parsed.success) {
@@ -131,6 +155,9 @@ async function handlePostContentChanges(
   }
 
   const ids = store.upsert(parsed.data.changes);
+  if (ids.length > 0) {
+    handoff.publish('handoff', { changes: 0, contentChanges: ids.length, comments: 0 });
+  }
   sendJson(res, 200, { accepted: ids.length, ids } satisfies PostChangesResponse);
 }
 
@@ -165,13 +192,15 @@ export function createHttpServer(opts: {
   commentStore: CommentStore;
   contentStore?: ContentChangeStore;
   screenshotStore?: ScreenshotStore;
+  handoff?: HandoffHub;
   extensionId?: string;
 }): Server {
   const { store, commentStore, extensionId } = opts;
   const contentStore = opts.contentStore ?? new ContentChangeStore();
   const screenshotStore = opts.screenshotStore ?? new ScreenshotStore();
+  const handoff = opts.handoff ?? new HandoffHub();
   const validateHost = localhostHostValidation();
-  const mcpHandler = createMcpHandler(createMcpFactory(store, commentStore, contentStore, screenshotStore));
+  const mcpHandler = createMcpHandler(createMcpFactory(store, commentStore, contentStore, screenshotStore, handoff));
   const mcpNodeHandler = toNodeHandler(mcpHandler, { maxRequestBodySize: MAX_BODY_BYTES });
 
   const server = createServer((req, res) => {
@@ -192,17 +221,25 @@ export function createHttpServer(opts: {
       sendJson(res, 200, { name: SERVER_NAME, version: SERVER_VERSION, pending: store.pendingCount() } satisfies HealthResponse);
       return;
     }
+    if (pathname === STATUS_PATH && req.method === 'GET') {
+      sendJson(res, 200, {
+        changes: store.listStatuses(),
+        contentChanges: contentStore.listStatuses(),
+        comments: commentStore.listStatuses(),
+      } satisfies StatusResponse);
+      return;
+    }
     if (pathname === CHANGES_PATH && req.method === 'POST') {
-      handlePostChanges(req, res, store).catch((error: unknown) => respondError(res, error));
+      handlePostChanges(req, res, store, handoff).catch((error: unknown) => respondError(res, error));
       return;
     }
     // POST /comments — commentStore는 이 라우트와 MCP list_comments·mark_comments_resolved가 공유한다.
     if (pathname === COMMENTS_PATH && req.method === 'POST') {
-      handlePostComments(req, res, commentStore).catch((error: unknown) => respondError(res, error));
+      handlePostComments(req, res, commentStore, handoff).catch((error: unknown) => respondError(res, error));
       return;
     }
     if (pathname === CONTENT_CHANGES_PATH && req.method === 'POST') {
-      handlePostContentChanges(req, res, contentStore).catch((error: unknown) => respondError(res, error));
+      handlePostContentChanges(req, res, contentStore, handoff).catch((error: unknown) => respondError(res, error));
       return;
     }
     if (pathname === SCREENSHOTS_PATH && req.method === 'POST') {

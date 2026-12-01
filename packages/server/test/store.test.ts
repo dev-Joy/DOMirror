@@ -64,4 +64,35 @@ describe('ChangeStore', () => {
     expect(store.listPending()[0]?.after).toBe('24px');
     expect(store.listPending()[0]).not.toHaveProperty('token');
   });
+
+  it('setStatus는 in_progress 전환·pending 복귀·미존재 notFound·중복 제거를 처리한다 (INT-026 AC-2)', () => {
+    const store = new ChangeStore();
+    store.upsert([change('a'), change('b')]);
+
+    expect(store.setStatus(['a', 'a', 'missing'], 'in_progress')).toEqual({
+      updated: ['a'],
+      notFound: ['missing'],
+    });
+    expect(store.listPending().map((c) => c.id)).toEqual(['b']);
+    expect(store.pendingCount()).toBe(1);
+    expect(store.listStatuses()).toEqual([
+      { id: 'a', status: 'in_progress' },
+      { id: 'b', status: 'pending' },
+    ]);
+
+    expect(store.setStatus(['a'], 'pending')).toEqual({ updated: ['a'], notFound: [] });
+    expect(store.listPending().map((c) => c.id)).toEqual(['a', 'b']);
+    expect(store.pendingCount()).toBe(2);
+  });
+
+  it('in_progress 항목에 같은 id를 재전송하면 pending으로 리셋한다 (INT-026 E-8)', () => {
+    const store = new ChangeStore();
+    store.upsert([change('a', '16px')]);
+    store.setStatus(['a'], 'in_progress');
+    expect(store.pendingCount()).toBe(0);
+
+    store.upsert([change('a', '24px')]);
+    expect(store.pendingCount()).toBe(1);
+    expect(store.listStatuses()).toEqual([{ id: 'a', status: 'pending' }]);
+  });
 });

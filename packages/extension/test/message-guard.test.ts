@@ -1,6 +1,6 @@
 import type { ContentToWorkerCommentsMessage, ContentToWorkerMessage, ScreenCommentInput } from '@domirror/shared';
 import { describe, expect, it } from 'vitest';
-import { isSendCommentsMessage, isSendMessage } from '../src/message-guard.js';
+import { isSendCommentsMessage, isSendMessage, isStatusMessage } from '../src/message-guard.js';
 
 const comment: ScreenCommentInput = {
   id: 'cmt-1',
@@ -84,5 +84,15 @@ describe('isSendMessage', () => {
         captureTargets: [{ ...validTarget, rect: { x: 0, y: 0 } }],
       }),
     ).toBe(false);
+  });
+});
+
+describe('isStatusMessage (INT-026 AC-8)', () => {
+  it('정상 상태 조회 메시지를 통과시키고 잘못된 형식·타 메시지는 거부한다', () => {
+    expect(isStatusMessage({ type: 'domirror:status', port: 47321 })).toBe(true);
+    expect(isStatusMessage({ type: 'domirror:status', port: '47321' })).toBe(false);
+    expect(isStatusMessage(null)).toBe(false);
+    expect(isStatusMessage(commentsMessage)).toBe(false);
+    expect(isStatusMessage({ type: 'domirror:send', port: 47321, changes: [] })).toBe(false);
   });
 });

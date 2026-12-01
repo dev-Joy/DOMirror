@@ -3,8 +3,15 @@ import { McpServer } from '@modelcontextprotocol/server';
 import * as z from 'zod/v4';
 import type { CommentStore } from './comment-store.js';
 import { ContentChangeStore } from './content-store.js';
+import { DEFAULT_WAIT_SECONDS, HandoffHub, MAX_WAIT_SECONDS } from './handoff.js';
 import { withProtectionWarning } from './protection.js';
-import { ListedScreenCommentSchema, PendingChangeSchema, PendingContentChangeSchema } from './schema.js';
+import {
+  ChangeStatusSchema,
+  CommentStatusSchema,
+  ListedScreenCommentSchema,
+  PendingChangeSchema,
+  PendingContentChangeSchema,
+} from './schema.js';
 import { ScreenshotStore } from './screenshot-store.js';
 import type { ChangeStore } from './store.js';
 
@@ -25,6 +32,7 @@ export function createMcpFactory(
   commentStore: CommentStore,
   contentStore: ContentChangeStore = new ContentChangeStore(),
   screenshotStore: ScreenshotStore = new ScreenshotStore(),
+  handoff: HandoffHub = new HandoffHub(),
 ): () => McpServer {
   return () => {
     const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION });
@@ -208,6 +216,85 @@ export function createMcpFactory(
             },
           ],
         };
+      },
+    );
+
+    server.registerTool(
+      'set_status',
+      {
+        title: 'Set status of style changes, content changes, or comments',
+        description:
+          'Updates the processing status of style changes, content changes, or screen comments. ' +
+          'Mark items as "in_progress" when starting work to prevent duplicate processing by other agents, ' +
+          '"applied" (style/content) or "resolved" (comment) when finished, ' +
+          'and revert to "pending" or "open" if abandoning the work.',
+        inputSchema: z.discriminatedUnion('kind', [
+          z.object({ kind: z.literal('style'), ids: z.array(z.string()).min(1), status: ChangeStatusSchema }),
+          z.object({ kind: z.literal('content'), ids: z.array(z.string()).min(1), status: ChangeStatusSchema }),
+          z.object({ kind: z.literal('comment'), ids: z.array(z.string()).min(1), status: CommentStatusSchema }),
+        ]),
+        outputSchema: z.object({ updated: z.array(z.string()), notFound: z.array(z.string()) }),
+        annotations: { idempotentHint: true },
+      },
+      (input) => {
+        const result =
+          input.kind === 'style'
+            ? store.setStatus(input.ids, input.status)
+            : input.kind === 'content'
+              ? contentStore.setStatus(input.ids, input.status)
+              : commentStore.setStatus(input.ids, input.status);
+        if ((input.status === 'applied' || input.status === 'resolved') && result.updated.length > 0) {
+          screenshotStore.deleteMany(result.updated);
+        }
+        return jsonResult(result);
+      },
+    );
+
+    server.registerTool(
+      'wait_for_handoff',
+      {
+        title: 'Wait for browser handoff or new pending items',
+        description:
+          'Waits until the user clicks "Send to Agent" (style/content changes), new open comments arrive, or timeoutSeconds elapses. ' +
+          'Pass the previous cursor as "after" to catch events published between calls without missing a handoff.',
+        inputSchema: z.object({
+          timeoutSeconds: z.number().int().min(1).max(MAX_WAIT_SECONDS).optional(),
+          after: z.number().int().min(0).optional(),
+        }),
+        outputSchema: z.object({
+          reason: z.enum(['handoff', 'new_items', 'timeout']),
+          cursor: z.number().int(),
+          batch: z.object({
+            changes: z.number().int(),
+            contentChanges: z.number().int(),
+            comments: z.number().int(),
+          }),
+          pending: z.object({
+            changes: z.number().int(),
+            contentChanges: z.number().int(),
+            comments: z.number().int(),
+          }),
+          truncated: z.boolean(),
+        }),
+        annotations: { readOnlyHint: true },
+      },
+      async ({ timeoutSeconds, after }, ctx) => {
+        const waited = await handoff.wait({
+          timeoutMs: (timeoutSeconds ?? DEFAULT_WAIT_SECONDS) * 1000,
+          after,
+          signal: ctx.mcpReq.signal,
+        });
+        return jsonResult({
+          reason: waited.reason,
+          cursor: waited.cursor,
+          batch: waited.batch,
+          pending: {
+            changes: store.pendingCount(),
+            contentChanges: contentStore.pendingCount(),
+            comments: commentStore.listOpen().length,
+          },
+          truncated: waited.truncated,
+        });
       },
     );
 

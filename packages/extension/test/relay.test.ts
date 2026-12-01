@@ -3,6 +3,7 @@ import {
   COMMENTS_PATH,
   CONTENT_CHANGES_PATH,
   SCREENSHOTS_PATH,
+  STATUS_PATH,
   type ContentChangeInput,
   type ElementScreenshotInput,
   type ScreenCommentInput,
@@ -11,6 +12,7 @@ import {
 import { describe, expect, it, vi } from 'vitest';
 import {
   chunkScreenshots,
+  getStatus,
   isValidPort,
   postChanges,
   postComments,
@@ -329,6 +331,43 @@ describe('chunkScreenshots / postScreenshots (INT-023 AC-3·AC-4)', () => {
     expect(await postScreenshots(47321, [makeShot('s1')], status500)).toEqual({
       ok: false,
       error: '서버 오류 HTTP 500',
+    });
+  });
+});
+
+describe('getStatus (INT-026 AC-8)', () => {
+  it('성공 시 127.0.0.1:<port>/status를 GET하고 StatusResponse를 반환한다', async () => {
+    const payload = {
+      changes: [{ id: 'chg-1', status: 'in_progress' }],
+      contentChanges: [{ id: 'cnt-1', status: 'applied' }],
+      comments: [{ id: 'cmt-1', status: 'open' }],
+    };
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(200, payload));
+
+    await expect(getStatus(47321, fetchImpl)).resolves.toEqual({ ok: true, status: payload });
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(url).toBe(`http://127.0.0.1:47321${STATUS_PATH}`);
+    expect(init?.method).toBe('GET');
+  });
+
+  it('잘못된 포트·네트워크 오류·비 2xx·형식 오류는 { ok: false, error }로 반환한다', async () => {
+    const unusedFetch = vi.fn<typeof fetch>();
+    expect((await getStatus(0, unusedFetch)).ok).toBe(false);
+    expect(unusedFetch).not.toHaveBeenCalled();
+
+    const netFail = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Failed to fetch'));
+    expect((await getStatus(47321, netFail)).ok).toBe(false);
+
+    const status403 = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(403, { error: 'Origin not allowed' }));
+    const res403 = await getStatus(47321, status403);
+    expect(res403.ok).toBe(false);
+    if (!res403.ok) expect(res403.error).toContain('403');
+
+    const badShape = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(200, { changes: [{ id: 'a', status: 'unknown' }], contentChanges: [], comments: [] }));
+    await expect(getStatus(47321, badShape)).resolves.toEqual({
+      ok: false,
+      error: '서버 응답 형식이 올바르지 않습니다',
     });
   });
 });

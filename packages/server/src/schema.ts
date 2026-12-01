@@ -1,4 +1,6 @@
 import type {
+  ChangeStatus,
+  CommentStatus,
   ComponentRuntimeInfo,
   ContentChange,
   ContentChangeInput,
@@ -75,6 +77,10 @@ const ViewportSchema = z.object({
 /** 편집 대상 의사 상태 4종(INT-024). */
 export const PseudoStateSchema = z.enum(PSEUDO_STATES) satisfies z.ZodType<PseudoState>;
 
+export const ChangeStatusSchema = z.enum(['pending', 'in_progress', 'applied']) satisfies z.ZodType<ChangeStatus>;
+
+export const CommentStatusSchema = z.enum(['open', 'in_progress', 'resolved']) satisfies z.ZodType<CommentStatus>;
+
 const ChangeSourceSchema = z.object({
   file: z.string().min(1),
   line: PositiveInt,
@@ -104,7 +110,7 @@ export const StyleChangeInputSchema = z.object({
 }) satisfies z.ZodType<StyleChangeInput>;
 
 export const StyleChangeSchema = StyleChangeInputSchema.extend({
-  status: z.enum(['pending', 'applied']),
+  status: ChangeStatusSchema,
 }) satisfies z.ZodType<StyleChange>;
 
 export const ProtectedAreaWarningSchema = z.object({
@@ -156,7 +162,7 @@ export const ScreenCommentInputSchema = z.object({
 }) satisfies z.ZodType<ScreenCommentInput>;
 
 export const ScreenCommentSchema = ScreenCommentInputSchema.extend({
-  status: z.enum(['open', 'resolved']),
+  status: CommentStatusSchema,
 }) satisfies z.ZodType<ScreenComment>;
 
 export const ListedScreenCommentSchema = ScreenCommentSchema.extend({
@@ -202,18 +208,18 @@ export const ContentChangeInputSchema = z.discriminatedUnion('kind', [
 ]) satisfies z.ZodType<ContentChangeInput>;
 
 export const ContentChangeSchema = z.discriminatedUnion('kind', [
-  TextContentChangeInputSchema.extend({ status: z.enum(['pending', 'applied']) }),
-  RemoveContentChangeInputSchema.extend({ status: z.enum(['pending', 'applied']) }),
+  TextContentChangeInputSchema.extend({ status: ChangeStatusSchema }),
+  RemoveContentChangeInputSchema.extend({ status: ChangeStatusSchema }),
 ]) satisfies z.ZodType<ContentChange>;
 
 export const PendingContentChangeSchema = z.discriminatedUnion('kind', [
   TextContentChangeInputSchema.extend({
-    status: z.enum(['pending', 'applied']),
+    status: ChangeStatusSchema,
     warning: ProtectedAreaWarningSchema.optional(),
     hasScreenshot: z.boolean().optional(),
   }),
   RemoveContentChangeInputSchema.extend({
-    status: z.enum(['pending', 'applied']),
+    status: ChangeStatusSchema,
     warning: ProtectedAreaWarningSchema.optional(),
     hasScreenshot: z.boolean().optional(),
   }),

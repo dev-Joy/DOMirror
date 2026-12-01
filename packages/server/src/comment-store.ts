@@ -1,4 +1,4 @@
-import type { ScreenComment, ScreenCommentInput } from '@domirror/shared';
+import type { CommentStatus, ScreenComment, ScreenCommentInput } from '@domirror/shared';
 
 export const MAX_COMMENTS = 500;
 
@@ -40,6 +40,30 @@ export class CommentStore {
       }
     }
     return { resolved, notFound };
+  }
+
+  /** 이미 대상 상태인 id도 `updated`로 보고한다(멱등). */
+  setStatus(ids: string[], status: CommentStatus): { updated: string[]; notFound: string[] } {
+    const updated: string[] = [];
+    const notFound: string[] = [];
+    for (const id of new Set(ids)) {
+      const comment = this.#comments.get(id);
+      if (comment) {
+        comment.status = status;
+        updated.push(id);
+      } else {
+        notFound.push(id);
+      }
+    }
+    return { updated, notFound };
+  }
+
+  listStatuses(): { id: string; status: CommentStatus }[] {
+    return [...this.#comments.values()].map((comment) => ({ id: comment.id, status: comment.status }));
+  }
+
+  getStatus(id: string): CommentStatus | undefined {
+    return this.#comments.get(id)?.status;
   }
 
   /** 저장 총 건수. */

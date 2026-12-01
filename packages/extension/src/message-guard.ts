@@ -1,4 +1,8 @@
-import type { ContentToWorkerCommentsMessage, ContentToWorkerMessage } from '@domirror/shared';
+import type {
+  ContentToWorkerCommentsMessage,
+  ContentToWorkerMessage,
+  ContentToWorkerStatusMessage,
+} from '@domirror/shared';
 
 function isFiniteNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
@@ -62,4 +66,11 @@ export function isSendCommentsMessage(message: unknown): message is ContentToWor
     Array.isArray(m.comments) &&
     isOptionalCaptureTargets(m.captureTargets)
   );
+}
+
+/** content → service worker 서버 상태 조회 메시지 판별(FR-9). */
+export function isStatusMessage(message: unknown): message is ContentToWorkerStatusMessage {
+  if (typeof message !== 'object' || message === null) return false;
+  const m = message as { type?: unknown; port?: unknown };
+  return m.type === 'domirror:status' && typeof m.port === 'number';
 }

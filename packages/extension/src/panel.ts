@@ -16,6 +16,7 @@ import {
 } from './runtime-format.js';
 import type { RuntimeBridgeResult } from './runtime-bridge.js';
 import type { Located, LocatedComponent } from './source-locator.js';
+import { formatSentStatusSummary, type SentStatusSummary } from './status-tracker.js';
 import type { VerifyItem, VerifyStatus } from './verify.js';
 import { formatViewportLabel } from './viewport.js';
 
@@ -117,6 +118,17 @@ export const LOCATION_CSS = `
   background: #ddf4ff;
   color: #0969da;
   font: 10px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  vertical-align: middle;
+}
+.changes .status-summary {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 10px;
+  background: #eaeef2;
+  color: #1f2328;
+  font: 11px/1.6 system-ui, -apple-system, sans-serif;
+  font-weight: 500;
   vertical-align: middle;
 }
 `;
@@ -790,9 +802,11 @@ export function renderChanges(
   disabled = false,
   contentLog: readonly LocalContentChange[] = [],
   previewSuspended = false,
+  sentStatus: SentStatusSummary | null = null,
 ): void {
   const total = log.length + contentLog.length;
-  if (total === 0 && !handlers.onTogglePreview && !handlers.onExport) {
+  const statusText = formatSentStatusSummary(sentStatus);
+  if (total === 0 && !handlers.onTogglePreview && !handlers.onExport && statusText === null) {
     container.replaceChildren();
     return;
   }
@@ -822,7 +836,16 @@ export function renderChanges(
     actions.append(jsonBtn, cssBtn);
   }
   actions.append(button('전체 되돌리기', () => handlers.onRevertAll(), disabled || total === 0));
-  head.append(`변경 내역 ${total}건`, actions);
+  const titleWrap = document.createElement('span');
+  titleWrap.append(`변경 내역 ${total}건`);
+  if (statusText !== null) {
+    const badge = document.createElement('span');
+    badge.className = 'status-summary';
+    badge.dataset.role = 'sent-status-summary';
+    badge.textContent = statusText;
+    titleWrap.append(badge);
+  }
+  head.append(titleWrap, actions);
 
   if (total === 0) {
     box.append(head);
