@@ -36,6 +36,17 @@ export interface StyleToken {
   value: string;
 }
 
+/** 뷰포트 기본 브레이크포인트 구간(INT-022). width < 768 mobile, < 1024 tablet, 그 외 desktop. */
+export type Breakpoint = 'mobile' | 'tablet' | 'desktop';
+
+/** 변경 기록 시점의 뷰포트 폭과 기본 구간 이름(INT-022). */
+export interface Viewport {
+  /** 기록 시점 window.innerWidth(px, CSS 미디어 쿼리 width와 같은 기준). */
+  width: number;
+  /** 기본 구간 이름: width < 768 mobile, < 1024 tablet, 그 외 desktop. */
+  breakpoint: Breakpoint;
+}
+
 export interface StyleChange {
   id: string;
   source: {
@@ -59,6 +70,8 @@ export interface StyleChange {
   styleProps?: StyleWhitelistProps;
   /** 적용한 디자인 토큰 이름과 기록 시점 선택 요소 문맥의 해석값(선택, INT-018). */
   token?: StyleToken;
+  /** 변경 기록 시점의 뷰포트 폭과 기본 구간 이름(선택, INT-022). */
+  viewport?: Viewport;
   status: 'pending' | 'applied';
 }
 
@@ -113,6 +126,8 @@ interface ContentChangeBase {
   selectorHint: string;
   pageUrl: string;
   createdAt: string;
+  /** 변경 기록 시점의 뷰포트 폭과 기본 구간 이름(선택, INT-022). */
+  viewport?: Viewport;
   status: 'pending' | 'applied';
 }
 

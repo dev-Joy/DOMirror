@@ -2,6 +2,20 @@
 
 이 파일은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따르며, `z_skill_git_commit`이 `main`/`master` 커밋 시 버전과 함께 자동 갱신합니다.
 
+## [0.1.79] - 2026-12-01
+
+### Added
+
+- 스타일·콘텐츠 변경 기록 시 편집 당시 뷰포트 폭(`window.innerWidth`)과 기본 브레이크포인트 구간(`mobile` <768 / `tablet` <1024 / `desktop`)을 선택 필드 `viewport`로 저장·전달 (INT-022)
+- 익스텐션 뷰포트 유틸(`packages/extension/src/viewport.ts`) 및 단위·패널·통합 테스트 추가
+- 스타일 중복 키(`changeKey`)에 브레이크포인트 구간 반영(`|@<breakpoint>`, `viewport` 미포함 항목은 기존 키 불변) 및 동일 구간 병합 시 최초 `viewport` 유지
+- 패널 변경 내역에 `<breakpoint> · <width>px` 표시 및 같은 요소·속성의 서로 다른 구간 변경 공존 시 경고 1줄 표시
+- AI 프롬프트에 항목별 `- 뷰포트: <breakpoint> (<width>px)` 표기 및 스타일 미디어 쿼리 반영 판단 안내 추가
+
+### Changed
+
+- MCP `list_pending_changes`·`list_pending_content_changes` 도구 설명 및 `README.md`에 선택 필드 `viewport` 반영
+
 ## [0.1.78] - 2026-12-01
 
 ### Added

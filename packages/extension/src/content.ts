@@ -121,6 +121,7 @@ import {
 } from './storage.js';
 import { createTreeView, TREE_CSS, type TreeView } from './tree-ui.js';
 import { summarize, type ReadComputed, type VerifyItem } from './verify.js';
+import { currentViewport } from './viewport.js';
 import { wordDiff } from './word-diff.js';
 
 // 진입점: 아이콘 클릭으로 주입되면 즉시 활성화되고, 이후 'domirror:toggle' 메시지로 켜고 끈다.
@@ -1281,6 +1282,7 @@ class EditSession {
       return;
     }
     const tokenName = parseTokenRef(value);
+    const viewport = currentViewport(window.innerWidth);
     let next = this.#log;
     for (const target of targets) {
       const token =
@@ -1310,6 +1312,7 @@ class EditSession {
           before: readBefore(target, property),
           after: value,
           pageUrl: location.href,
+          viewport,
           createdAt: new Date().toISOString(),
           stale: false,
         };
@@ -1359,6 +1362,7 @@ class EditSession {
       after: value,
       diff: wordDiff(before, value),
       pageUrl: location.href,
+      viewport: currentViewport(window.innerWidth),
       createdAt: new Date().toISOString(),
       stale: false,
     };
@@ -1394,6 +1398,7 @@ class EditSession {
       tag: el.tagName.toLowerCase(),
       textPreview: previewTextOf(el as ContentElement),
       pageUrl: location.href,
+      viewport: currentViewport(window.innerWidth),
       createdAt: new Date().toISOString(),
       stale: false,
     };

@@ -1,7 +1,7 @@
 ---
 id: INT-022
 title: 변경 내역의 뷰포트 폭·브레이크포인트 기록과 전달
-status: planned
+status: active
 priority: P2
 created: 2026-12-01
 updated: 2026-12-01
@@ -43,4 +43,7 @@ updated_at: 2026-12-01T17:26:28+09:00
 - [x] 브레이크포인트 구간 기준은? ① 고정 구간(mobile <768 / tablet <1024 / desktop) ② 사용자가 origin별로 구간 설정 ③ 폭(px)만 기록하고 구간 판단은 에이전트에 위임 ④ ③+① 기본 구간 이름 병기. 권장안: ④ (원시값 보존 + 사람이 읽기 쉬운 이름) → 답변: ④ 폭(px) 기록 + 기본 구간 이름(mobile <768 / tablet <1024 / desktop) 병기, 구간 최종 판단은 에이전트 (2026-12-01)
 
 ## 작업 (Tasks)
-- [ ] T-01 [P2] (착수 시 분해 예정)
+- [x] T-01 [P2] 공유 타입(`Breakpoint`·`Viewport`)·서버 zod 스키마·MCP 도구 설명 및 통합 테스트 (S1~S3) (2026-12-01)
+- [x] T-02 [P2] `breakpointOf`·`content.ts` 3지점 기록·`changeKey` 구간별 중복 키 정책 및 저장 복원 검증 (S4~S7) (depends: T-01) (2026-12-01)
+- [x] T-03 [P2] 패널 뷰포트·구간 충돌 경고 표시, AI 프롬프트 미디어 쿼리 안내 및 `README.md` 갱신 (S8~S10) (depends: T-02) (2026-12-01)
+- [x] T-04 [P2] 전체 검증(`pnpm typecheck`·`pnpm lint`·`pnpm test`·`pnpm build`) 통과 (S11) (depends: T-03) (2026-12-01)

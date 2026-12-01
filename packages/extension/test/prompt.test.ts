@@ -690,3 +690,52 @@ describe('buildPrompt — 텍스트·요소 삭제 변경 (INT-019 AC-11·FR-13)
     expect(changesPromptInput([], new Map(), [])).toBeNull();
   });
 });
+
+describe('buildPrompt — 뷰포트 표기 및 미디어 쿼리 안내 (INT-022)', () => {
+  const VIEWPORT_NOTE =
+    '- `뷰포트`는 변경 기록 시점의 화면 폭(`window.innerWidth`)과 기본 구간(`mobile` <768 / `tablet` <1024 / `desktop`)입니다. 전역 스타일 대신 해당 구간 미디어 쿼리에 반영할지 판단하세요(768/1024는 기본값이며 프로젝트의 실제 브레이크포인트가 우선입니다).';
+  const VIEWPORT_CHECK =
+    '- [ ] `뷰포트`가 표기된 스타일 변경은 전역 대신 해당 구간 미디어 쿼리(프로젝트 브레이크포인트 기준)에 반영할지 판단했다.';
+
+  it('스타일 변경에 viewport가 있으면 뷰포트 줄·머리 미디어 쿼리 안내·자가 점검 항목을 포함한다', () => {
+    const styled = change({ viewport: { width: 820, breakpoint: 'tablet' } });
+    const text = buildPrompt(changes(styled));
+
+    expect(text).toContain('- 뷰포트: tablet (820px)');
+    expect(count(text, VIEWPORT_NOTE)).toBe(1);
+    expect(count(text, VIEWPORT_CHECK)).toBe(1);
+    expect(text.indexOf(VIEWPORT_CHECK)).toBeGreaterThan(text.indexOf('## 자가 점검'));
+    expect(text.indexOf(VIEWPORT_CHECK)).toBeLessThan(text.indexOf('## 반영 확인'));
+  });
+
+  it('콘텐츠 변경에만 viewport가 있으면 항목에 뷰포트 줄은 적되 스타일용 머리 안내·자가 점검은 넣지 않는다', () => {
+    const contentOnly: LocalTextContentChange = {
+      id: 'cnt-vp',
+      kind: 'text',
+      source: SOURCE,
+      selectorHint: 'h1.title',
+      before: '이전',
+      after: '이후',
+      diff: [
+        { op: 'delete', text: '이전' },
+        { op: 'insert', text: '이후' },
+      ],
+      pageUrl: PAGE,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      viewport: { width: 375, breakpoint: 'mobile' },
+      stale: false,
+    };
+    const text = buildPrompt({ kind: 'changes', changes: [], contentChanges: [contentOnly] });
+
+    expect(text).toContain('- 뷰포트: mobile (375px)');
+    expect(text).not.toContain(VIEWPORT_NOTE);
+    expect(text).not.toContain(VIEWPORT_CHECK);
+  });
+
+  it('viewport가 없는 기존 항목만 있으면 뷰포트 안내·줄·자가 점검을 넣지 않는다', () => {
+    const text = buildPrompt(changes(change()));
+    expect(text).not.toContain('- 뷰포트:');
+    expect(text).not.toContain(VIEWPORT_NOTE);
+    expect(text).not.toContain(VIEWPORT_CHECK);
+  });
+});

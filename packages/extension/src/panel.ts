@@ -1,5 +1,5 @@
 import { formatSourceLocation, type InstanceCount } from '@domirror/shared';
-import { originalValue, type LocalChange } from './change-log.js';
+import { baseChangeKey, originalValue, type LocalChange } from './change-log.js';
 import type { LocalContentChange } from './content-log.js';
 import type { TextEditability } from './content-preview.js';
 import type { BlockedReason } from './picker.js';
@@ -17,6 +17,7 @@ import {
 import type { RuntimeBridgeResult } from './runtime-bridge.js';
 import type { Located, LocatedComponent } from './source-locator.js';
 import type { VerifyItem, VerifyStatus } from './verify.js';
+import { formatViewportLabel } from './viewport.js';
 
 // 패널의 위치 표시(FR-5)·편집 필드(FR-6)·변경 목록(FR-7·8) 영역과 선택 요소 강조.
 // 패널 셸(포트·전송·상태)은 content.ts에 있다.
@@ -679,6 +680,25 @@ export function button(text: string, onClick: () => void, disabled = false): HTM
   return b;
 }
 
+/** 같은 요소·같은 속성(`baseChangeKey`)에 서로 다른 브레이크포인트 구간 항목이 2개 이상 있는 baseKey 집합을 구한다(INT-022). */
+export function findBreakpointConflictKeys(log: readonly LocalChange[]): Set<string> {
+  const bucketsByBase = new Map<string, Set<string>>();
+  for (const c of log) {
+    const base = baseChangeKey(c);
+    let buckets = bucketsByBase.get(base);
+    if (!buckets) {
+      buckets = new Set<string>();
+      bucketsByBase.set(base, buckets);
+    }
+    buckets.add(c.viewport?.breakpoint ?? '');
+  }
+  const conflicts = new Set<string>();
+  for (const [base, buckets] of bucketsByBase) {
+    if (buckets.size >= 2) conflicts.add(base);
+  }
+  return conflicts;
+}
+
 /** 변경 목록(개별·전체 되돌리기). 비어 있으면 영역을 비운다. `disabled`면 전송 중 잠금으로 되돌리기 버튼을 비활성화한다. */
 export function renderChanges(
   container: HTMLElement,
@@ -699,6 +719,7 @@ export function renderChanges(
   head.className = 'head';
   head.append(`변경 내역 ${total}건`, button('전체 되돌리기', () => handlers.onRevertAll(), disabled));
 
+  const conflictKeys = findBreakpointConflictKeys(log);
   const list = document.createElement('ul');
   for (const c of log) {
     const item = document.createElement('li');
@@ -712,6 +733,10 @@ export function renderChanges(
     body.append(line('diff', `${c.property}: ${originalValue(c)} → ${c.after}`));
     if (originalValue(c) === c.after.trim()) body.append(line('muted', '같은 소스의 다른 요소는 원래 값과 다르게 편집되어 있음'));
     body.append(line('muted', c.selectorHint));
+    if (c.viewport) body.append(line('muted', formatViewportLabel(c.viewport)));
+    if (conflictKeys.has(baseChangeKey(c))) {
+      body.append(line('warn', '다른 구간 변경과 같은 속성 — 화면 미리보기는 마지막 적용값만 보임'));
+    }
     if (c.stale) body.append(line('warn', '페이지 표시가 사라졌을 수 있음(새로고침·HMR·재활성화로 요소가 바뀜)'));
     item.append(body, button('되돌리기', () => handlers.onRevert(c.id), disabled));
     list.append(item);
@@ -749,6 +774,7 @@ export function renderChanges(
       body.append(line('content-remove', `요소 삭제: <${c.tag}>${c.textPreview ? ` "${c.textPreview}"` : ''}`));
     }
     body.append(line('muted', c.selectorHint));
+    if (c.viewport) body.append(line('muted', formatViewportLabel(c.viewport)));
     if (c.stale) body.append(line('warn', '페이지 표시가 사라졌을 수 있음(새로고침·HMR·재활성화로 요소가 바뀜)'));
     item.append(body, button('되돌리기', () => handlers.onRevertContent?.(c.id), disabled));
     list.append(item);

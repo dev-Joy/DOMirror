@@ -9,6 +9,7 @@ import {
 } from '@domirror/shared';
 import { isComponentRuntimeInfo, normalizeRuntimeInfo } from './runtime-format.js';
 import { toProjectPath } from './source-path.js';
+import { isValidViewport } from './viewport.js';
 import { wordDiff } from './word-diff.js';
 
 // 텍스트·요소 삭제 변경 내역 순수 로직(FR-3·FR-6·FR-9). 모든 함수는 새 배열을 돌려주고 입력을 바꾸지 않는다.
@@ -143,10 +144,17 @@ export function mergeLoadedContent(
         before: r.before,
         diff: wordDiff(r.before, c.after),
         createdAt: r.createdAt,
+        ...(r.viewport !== undefined ? { viewport: r.viewport } : {}),
         stale: false,
       };
     } else {
-      log[index] = { ...c, id: r.id, createdAt: r.createdAt, stale: false };
+      log[index] = {
+        ...c,
+        id: r.id,
+        createdAt: r.createdAt,
+        ...(r.viewport !== undefined ? { viewport: r.viewport } : {}),
+        stale: false,
+      };
     }
     dirty.add(r.id);
     removed.add(c.id);
@@ -169,13 +177,17 @@ export function diffContentLog(
 /** 저장소에서 읽은 항목을 복원 상태로 표시한다(FR-9·NFR-6). 형태가 맞지 않는 값은 버리고 경로를 정규화한다. */
 export function restoreStaleContent(entries: readonly unknown[], root?: string | null): LocalContentChange[] {
   return entries.filter(isLocalContentChange).map((c) => {
-    const { component: rawComponent, ...rest } = c;
+    const { component: rawComponent, viewport: rawViewport, ...rest } = c;
     const source = rest.source ? { ...rest.source, file: toProjectPath(rest.source.file, root) } : null;
     const component = isComponentRuntimeInfo(rawComponent) ? normalizeRuntimeInfo(rawComponent, root) : undefined;
+    const viewport = isValidViewport(rawViewport)
+      ? { width: rawViewport.width, breakpoint: rawViewport.breakpoint }
+      : undefined;
     return {
       ...rest,
       source,
       ...(component !== undefined ? { component } : {}),
+      ...(viewport !== undefined ? { viewport } : {}),
       stale: true,
     } as LocalContentChange;
   });

@@ -14,6 +14,7 @@ import type {
   StyleChangeInput,
   StyleToken,
   StyleWhitelistProps,
+  Viewport,
   WordDiffPart,
 } from '@domirror/shared';
 import { BRIDGE_OWNER_MAX } from '@domirror/shared';
@@ -54,6 +55,12 @@ const StyleTokenSchema = z.object({
   value: z.string().max(STYLE_PROP_MAX),
 }) satisfies z.ZodType<StyleToken>;
 
+/** 변경 기록 시점의 뷰포트 폭과 기본 브레이크포인트 구간(INT-022). */
+const ViewportSchema = z.object({
+  width: z.number().int().nonnegative(),
+  breakpoint: z.enum(['mobile', 'tablet', 'desktop']),
+}) satisfies z.ZodType<Viewport>;
+
 const ChangeSourceSchema = z.object({
   file: z.string().min(1),
   line: PositiveInt,
@@ -78,6 +85,7 @@ export const StyleChangeInputSchema = z.object({
   instanceCount: InstanceCountSchema.optional(),
   styleProps: StyleWhitelistPropsSchema.optional(),
   token: StyleTokenSchema.optional(),
+  viewport: ViewportSchema.optional(),
 }) satisfies z.ZodType<StyleChangeInput>;
 
 export const StyleChangeSchema = StyleChangeInputSchema.extend({
@@ -150,6 +158,7 @@ const ContentChangeCommonFields = {
   selectorHint: z.string(),
   pageUrl: z.string(),
   createdAt: z.string(),
+  viewport: ViewportSchema.optional(),
 };
 
 export const TextContentChangeInputSchema = z.object({

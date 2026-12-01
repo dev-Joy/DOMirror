@@ -455,4 +455,51 @@ describe('restoreStale', () => {
     expect(restored[3]).not.toHaveProperty('token');
     expect(restored[4]).not.toHaveProperty('token');
   });
+
+  it('viewport 복원: 정상은 유지, 손상된 값은 제거, 구버전(미포함)은 그대로 복원한다 (INT-022)', () => {
+    const valid = change({ id: 'vp-valid', viewport: { width: 375, breakpoint: 'mobile' } });
+    const brokenWidth = { ...change({ id: 'vp-bad-w' }), viewport: { width: -5, breakpoint: 'mobile' } };
+    const brokenBp = { ...change({ id: 'vp-bad-bp' }), viewport: { width: 1200, breakpoint: 'wide' } };
+    const legacy = change({ id: 'vp-legacy' });
+
+    const restored = restoreStale([valid, brokenWidth, brokenBp, legacy]);
+    expect(restored.map((c) => c.id)).toEqual(['vp-valid', 'vp-bad-w', 'vp-bad-bp', 'vp-legacy']);
+    expect(restored[0].viewport).toEqual({ width: 375, breakpoint: 'mobile' });
+    expect(restored[1]).not.toHaveProperty('viewport');
+    expect(restored[2]).not.toHaveProperty('viewport');
+    expect(restored[3]).not.toHaveProperty('viewport');
+  });
+});
+
+describe('viewport 키 분리·병합·전송 (INT-022)', () => {
+  it('changeKey: viewport가 없으면 기존과 동일하고 있으면 |@<breakpoint>를 덧붙인다', () => {
+    expect(changeKey(change())).toBe('src/App.tsx:12:5|padding-top');
+    expect(changeKey(change({ viewport: { width: 375, breakpoint: 'mobile' } }))).toBe(
+      'src/App.tsx:12:5|padding-top|@mobile',
+    );
+    expect(changeKey(change({ viewport: { width: 1440, breakpoint: 'desktop' } }))).toBe(
+      'src/App.tsx:12:5|padding-top|@desktop',
+    );
+  });
+
+  it('recordChange: 다른 breakpoint는 별개 항목으로 유지하고 같은 breakpoint 내 폭 변화는 병합하며 최초 width를 유지한다', () => {
+    let log = recordChange([], change({ id: 'id-m1', after: '12px', viewport: { width: 375, breakpoint: 'mobile' } }), true);
+    log = recordChange(log, change({ id: 'id-d1', after: '32px', viewport: { width: 1440, breakpoint: 'desktop' } }), true);
+    expect(log).toHaveLength(2);
+
+    log = recordChange(log, change({ id: 'id-m2', after: '16px', viewport: { width: 414, breakpoint: 'mobile' } }), true);
+    expect(log).toHaveLength(2);
+    expect(log[0]).toMatchObject({ id: 'id-m1', after: '16px', viewport: { width: 375, breakpoint: 'mobile' } });
+    expect(log[1]).toMatchObject({ id: 'id-d1', after: '32px', viewport: { width: 1440, breakpoint: 'desktop' } });
+  });
+
+  it('sendable: viewport가 설정된 항목은 보존하고 미설정 항목은 생략한다', () => {
+    const log = [
+      change({ id: 'id-1', viewport: { width: 820, breakpoint: 'tablet' } }),
+      change({ id: 'id-2', property: 'color' }),
+    ];
+    const out = sendable(log);
+    expect(out[0].viewport).toEqual({ width: 820, breakpoint: 'tablet' });
+    expect(out[1]).not.toHaveProperty('viewport');
+  });
 });

@@ -164,4 +164,21 @@ describe('content-log', () => {
     expect(restored[1].source?.file).toBe('src/Banner.tsx');
     expect(restored[1].stale).toBe(true);
   });
+
+  it('viewport: contentChangeKey 불변, sendableContent 보존, restoreStaleContent 정제 (INT-022)', () => {
+    const withVp = textChange({ id: 'txt-vp', viewport: { width: 820, breakpoint: 'tablet' } });
+    const legacy = removeChange({ id: 'rm-legacy' });
+    expect(contentChangeKey(withVp)).toBe('src/App.tsx:12:5|#text');
+
+    const sent = sendableContent([withVp, legacy]);
+    expect(sent[0].viewport).toEqual({ width: 820, breakpoint: 'tablet' });
+    expect(sent[1]).not.toHaveProperty('viewport');
+
+    const broken = { ...textChange({ id: 'txt-bad-vp' }), viewport: { width: -1, breakpoint: 'mobile' } };
+    const restored = restoreStaleContent([withVp, broken, legacy]);
+    expect(restored.map((c) => c.id)).toEqual(['txt-vp', 'txt-bad-vp', 'rm-legacy']);
+    expect(restored[0].viewport).toEqual({ width: 820, breakpoint: 'tablet' });
+    expect(restored[1]).not.toHaveProperty('viewport');
+    expect(restored[2]).not.toHaveProperty('viewport');
+  });
 });

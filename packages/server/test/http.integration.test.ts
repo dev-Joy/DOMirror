@@ -580,4 +580,109 @@ describe('domirror server (HTTP + MCP)', () => {
       await client.close();
     }
   });
+
+  it('viewport 선택 필드(스타일 변경): 유효·미포함 하위호환 200, 비정상 3종 400 (INT-022)', async () => {
+    const withViewport: StyleChangeInput = {
+      ...change,
+      id: 'chg-vp-mobile',
+      property: 'padding',
+      viewport: { width: 375, breakpoint: 'mobile' },
+    };
+    const legacy: StyleChangeInput = {
+      ...change,
+      id: 'chg-vp-legacy',
+      property: 'margin',
+    };
+
+    const posted = await postChanges(JSON.stringify({ changes: [withViewport, legacy] }), { Origin: EXTENSION_ORIGIN });
+    expect(posted.status).toBe(200);
+
+    const invalidCases = [
+      { ...change, id: 'chg-vp-neg', viewport: { width: -1, breakpoint: 'mobile' } },
+      { ...change, id: 'chg-vp-float', viewport: { width: 375.5, breakpoint: 'mobile' } },
+      { ...change, id: 'chg-vp-bad-bp', viewport: { width: 1200, breakpoint: 'wide' } },
+    ];
+    for (const invalid of invalidCases) {
+      expect((await postChanges(JSON.stringify({ changes: [invalid] }), { Origin: EXTENSION_ORIGIN })).status).toBe(400);
+    }
+
+    const client = new Client({ name: 'domirror-test', version: '0.0.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}${MCP_PATH}`)));
+    try {
+      const listed = await client.callTool({ name: 'list_pending_changes', arguments: {} });
+      expect(listed.isError).not.toBe(true);
+      const pending = (listed.structuredContent as { changes: { id: string; viewport?: unknown }[] }).changes;
+      expect(pending.find((c) => c.id === 'chg-vp-mobile')?.viewport).toEqual({ width: 375, breakpoint: 'mobile' });
+      expect(pending.find((c) => c.id === 'chg-vp-legacy')).not.toHaveProperty('viewport');
+      expect(pending.some((c) => c.id === 'chg-vp-neg' || c.id === 'chg-vp-float' || c.id === 'chg-vp-bad-bp')).toBe(false);
+
+      const marked = await client.callTool({
+        name: 'mark_changes_applied',
+        arguments: { ids: ['chg-vp-mobile', 'chg-vp-legacy'] },
+      });
+      expect(marked.structuredContent).toEqual({ applied: ['chg-vp-mobile', 'chg-vp-legacy'], notFound: [] });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('viewport 선택 필드(콘텐츠 변경): 유효·미포함 하위호환 200, 비정상 3종 400 (INT-022)', async () => {
+    const textWithViewport: ContentChangeInput = {
+      id: 'cnt-vp-txt',
+      kind: 'text',
+      source: { file: 'src/App.tsx', line: 12, column: 7, inherited: false },
+      selectorHint: 'button.cta',
+      before: '기존',
+      after: '변경',
+      diff: [
+        { op: 'delete', text: '기존' },
+        { op: 'insert', text: '변경' },
+      ],
+      pageUrl: 'http://localhost:5173/',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      viewport: { width: 820, breakpoint: 'tablet' },
+    };
+    const removeLegacy: ContentChangeInput = {
+      id: 'cnt-vp-rm-legacy',
+      kind: 'remove',
+      source: { file: 'src/App.tsx', line: 20, column: 5, inherited: false },
+      selectorHint: 'p.notice',
+      tag: 'p',
+      textPreview: '안내',
+      pageUrl: 'http://localhost:5173/',
+      createdAt: '2026-12-01T00:00:00.000Z',
+    };
+
+    const posted = await postContentChanges(JSON.stringify({ changes: [textWithViewport, removeLegacy] }), {
+      Origin: EXTENSION_ORIGIN,
+    });
+    expect(posted.status).toBe(200);
+
+    const invalidCases = [
+      { ...textWithViewport, id: 'cnt-vp-neg', viewport: { width: -1, breakpoint: 'mobile' } },
+      { ...textWithViewport, id: 'cnt-vp-float', viewport: { width: 375.5, breakpoint: 'mobile' } },
+      { ...removeLegacy, id: 'cnt-vp-bad-bp', viewport: { width: 1200, breakpoint: 'wide' } },
+    ];
+    for (const invalid of invalidCases) {
+      expect((await postContentChanges(JSON.stringify({ changes: [invalid] }), { Origin: EXTENSION_ORIGIN })).status).toBe(400);
+    }
+
+    const client = new Client({ name: 'domirror-test', version: '0.0.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}${MCP_PATH}`)));
+    try {
+      const listed = await client.callTool({ name: 'list_pending_content_changes', arguments: {} });
+      expect(listed.isError).not.toBe(true);
+      const pending = (listed.structuredContent as { changes: { id: string; viewport?: unknown }[] }).changes;
+      expect(pending.find((c) => c.id === 'cnt-vp-txt')?.viewport).toEqual({ width: 820, breakpoint: 'tablet' });
+      expect(pending.find((c) => c.id === 'cnt-vp-rm-legacy')).not.toHaveProperty('viewport');
+
+      const marked = await client.callTool({
+        name: 'mark_content_changes_applied',
+        arguments: { ids: ['cnt-vp-txt', 'cnt-vp-rm-legacy'] },
+      });
+      expect(marked.structuredContent).toEqual({ applied: ['cnt-vp-txt', 'cnt-vp-rm-legacy'], notFound: [] });
+    } finally {
+      await client.close();
+    }
+  });
 });

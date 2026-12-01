@@ -2,6 +2,7 @@ import { formatSourceLocation, type ComponentRuntimeInfo, type StyleChangeInput 
 import { isValidStyleToken } from './css-tokens.js';
 import { isComponentRuntimeInfo, normalizeRuntimeInfo } from './runtime-format.js';
 import { toProjectPath } from './source-path.js';
+import { isValidViewport } from './viewport.js';
 
 // 변경 내역 순수 로직(FR-7·FR-8·FR-9·E-1·E-4·E-6). 모든 함수는 새 배열을 돌려주고 입력을 바꾸지 않는다.
 // 원래 값 판정(요소 단위, D-2)은 applier가 하고, 여기서는 그 결과(active)로 항목을 남기거나 지운다.
@@ -18,14 +19,23 @@ export interface LocalChange extends Omit<StyleChangeInput, 'source'> {
 }
 
 /**
- * 같은 요소·같은 속성 판정 키.
+ * 브레이크포인트 구분을 제외한 같은 요소·같은 속성 판정 기본 키(INT-022).
  * - 요소 자신의 소스 위치(`inherited === false`): 위치 + 속성. class 변화·반복 렌더링(E-2)과 무관하게 위치당 1건.
  * - 조상 위치·위치 없음: 서로 다른 요소가 합쳐지지 않도록 선택자 요약을 함께 쓴다.
  */
-export function changeKey(c: Pick<LocalChange, 'source' | 'selectorHint' | 'property'>): string {
+export function baseChangeKey(c: Pick<LocalChange, 'source' | 'selectorHint' | 'property'>): string {
   if (c.source && !c.source.inherited) return `${formatSourceLocation(c.source)}|${c.property}`;
   const where = c.source ? `${formatSourceLocation(c.source)} (조상)` : '(위치 없음)';
   return `${where}|${c.selectorHint}|${c.property}`;
+}
+
+/**
+ * 같은 요소·같은 속성·같은 뷰포트 구간 판정 키(INT-022).
+ * `viewport`가 있으면 `|@<breakpoint>`를 덧붙이고, 없으면 `baseChangeKey`와 동일하다.
+ */
+export function changeKey(c: Pick<LocalChange, 'source' | 'selectorHint' | 'property' | 'viewport'>): string {
+  const base = baseChangeKey(c);
+  return c.viewport ? `${base}|@${c.viewport.breakpoint}` : base;
 }
 
 /** 원래 값: 작성 원문이 있으면 그것, 없으면 계산값. 요소의 새 값이 이와 같으면 그 요소는 변경이 없는 것으로 본다. */
@@ -36,7 +46,7 @@ export function originalValue(c: Pick<LocalChange, 'before'>): string {
 /**
  * 편집 1건을 기록한다. `active`는 그 key에 원래 값과 다른 요소가 남아 있는지다(요소 단위 판정은 applier, D-2).
  * - `active=false`: 그 key 항목을 제거한다(편집한 모든 요소가 각자 원래 값으로 돌아옴).
- * - `active=true`: 같은 key가 있으면 최초 before·id·createdAt·selectorHint를 유지하고 after만 바꾸며(stale 해제), 없으면 추가한다(FR-7·E-2).
+ * - `active=true`: 같은 key가 있으면 최초 before·id·createdAt·selectorHint·viewport를 유지하고 after만 바꾸며(stale 해제), 없으면 추가한다(FR-7·E-2·INT-022).
  *   after가 최초 before와 같아도 유지한다(같은 소스의 다른 요소가 원래 값과 다름).
  */
 export function recordChange(log: readonly LocalChange[], next: LocalChange, active: boolean): LocalChange[] {
@@ -118,7 +128,14 @@ export function mergeLoaded(
       continue;
     }
     const r = log[index];
-    log[index] = { ...c, id: r.id, before: r.before, createdAt: r.createdAt, stale: false };
+    log[index] = {
+      ...c,
+      id: r.id,
+      before: r.before,
+      createdAt: r.createdAt,
+      ...(r.viewport !== undefined ? { viewport: r.viewport } : {}),
+      stale: false,
+    };
     dirty.add(r.id);
     removed.add(c.id);
   }
@@ -134,18 +151,22 @@ export function diffLog(prev: readonly LocalChange[], next: readonly LocalChange
   return { dirty, removed };
 }
 
-/** 저장소에서 읽은 항목을 복원 상태로 표시한다(E-6). 형태가 맞지 않는 값은 버리고 styleProps는 제거하며 경로를 정규화한다(INT-016·INT-017·INT-018). */
+/** 저장소에서 읽은 항목을 복원 상태로 표시한다(E-6). 형태가 맞지 않는 값은 버리고 styleProps는 제거하며 경로를 정규화한다(INT-016·INT-017·INT-018·INT-022). */
 export function restoreStale(entries: readonly unknown[], root?: string | null): LocalChange[] {
   return entries.filter(isLocalChange).map((c) => {
-    const { styleProps: _styleProps, component: rawComponent, token: rawToken, ...rest } = c;
+    const { styleProps: _styleProps, component: rawComponent, token: rawToken, viewport: rawViewport, ...rest } = c;
     const source = rest.source ? { ...rest.source, file: toProjectPath(rest.source.file, root) } : null;
     const component = isComponentRuntimeInfo(rawComponent) ? normalizeRuntimeInfo(rawComponent, root) : undefined;
     const token = isValidStyleToken(rawToken) ? { name: rawToken.name, value: rawToken.value } : undefined;
+    const viewport = isValidViewport(rawViewport)
+      ? { width: rawViewport.width, breakpoint: rawViewport.breakpoint }
+      : undefined;
     return {
       ...rest,
       source,
       ...(component !== undefined ? { component } : {}),
       ...(token !== undefined ? { token } : {}),
+      ...(viewport !== undefined ? { viewport } : {}),
       stale: true,
     };
   });

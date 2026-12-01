@@ -38,6 +38,7 @@ export function createMcpFactory(
           ' An optional instanceCount ({count, capped}) is how many instances of the same component were rendered on the page when the change was recorded — editing the shared component changes all of them; capped=true means the scan limit was reached (read as N+).' +
           ' An optional styleProps ({variant, size, className}) provides whitelisted style-conditional props context from the selected component so you can decide whether to edit only a specific prop branch.' +
           ' An optional token ({name, value}) indicates that after references a CSS custom property token (var(--name)) along with its resolved value at edit time — apply the token reference rather than hardcoding the literal resolved value.' +
+          ' An optional viewport ({width, breakpoint}) records the window.innerWidth (px) and default breakpoint bucket (mobile <768, tablet <1024, desktop >=1024) at edit time — use it to decide whether to place the change inside a matching media query (prefer the project\'s own breakpoints over the default thresholds).' +
           ' An optional source.precision tells how the location was obtained: absent = build plugin location (exact); "exact" = React runtime location with a confirmed line; "line-unverified" = React runtime estimate whose line may be off by tens of lines — confirm by file, component name and selectorHint before editing.' +
           ' For text edits and element removal changes, use list_pending_content_changes.',
         outputSchema: z.object({ changes: z.array(PendingChangeSchema) }),
@@ -95,7 +96,8 @@ export function createMcpFactory(
           'Returns text edits (kind: "text") and element removal requests (kind: "remove") made in the browser that are not yet applied to source. ' +
           'Text entries include before, after, and word-level diff; removal entries include tag and textPreview. ' +
           'Text may come from JSX literals, props, constants, or i18n keys — inspect the source to decide where to apply the change. ' +
-          'Changes whose source is in a protected area carry a warning field; confirm with the user before editing the original.',
+          'Changes whose source is in a protected area carry a warning field; confirm with the user before editing the original.' +
+          ' An optional viewport ({width, breakpoint}) records the window.innerWidth (px) and default breakpoint bucket (mobile <768, tablet <1024, desktop >=1024) at edit time.',
         outputSchema: z.object({ changes: z.array(PendingContentChangeSchema) }),
         annotations: { readOnlyHint: true },
       },

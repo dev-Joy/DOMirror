@@ -84,6 +84,9 @@ function contextLines(props: string | undefined, instanceCount: InstanceCount | 
 const PROPS_CHECK_ITEM = '- [ ] 변경 스타일이 props(variant·size·className 등) 조건부인지 확인하고 해당 분기만 수정할지 판단했다.';
 /** 토큰 변경이 1건 이상일 때만 자가 점검에 붙이는 항목(INT-018 FR-9). */
 const TOKEN_CHECK_ITEM = '- [ ] 토큰이 표기된 변경은 리터럴 해석값이 아니라 토큰(`var(--x)`)으로 소스에 반영했다.';
+/** 뷰포트가 표기된 스타일 변경이 1건 이상일 때만 자가 점검에 붙이는 항목(INT-022). */
+const VIEWPORT_CHECK_ITEM =
+  '- [ ] `뷰포트`가 표기된 스타일 변경은 전역 대신 해당 구간 미디어 쿼리(프로젝트 브레이크포인트 기준)에 반영할지 판단했다.';
 
 /** 새 값: 값 삭제(빈 문자열)는 `(빈 값)`으로, 토큰 변경은 토큰 이름·해석값을 함께 표기한다(E-3·INT-018 FR-9). */
 function valueText(c: Pick<LocalChange, 'after' | 'token'>): string {
@@ -102,7 +105,7 @@ function beforeText(c: LocalChange): string {
 }
 
 /** 프롬프트 말미의 자가 점검·반영 확인 섹션. 항목이 있을 때만 붙인다(FR-1·FR-3, D-S1). */
-function changesFooter(count: number, propsCheck = false, tokenCheck = false): string[] {
+function changesFooter(count: number, propsCheck = false, tokenCheck = false, viewportCheck = false): string[] {
   return [
     '',
     '## 자가 점검',
@@ -111,6 +114,7 @@ function changesFooter(count: number, propsCheck = false, tokenCheck = false): s
     '- [ ] 요청과 무관한 파일·포맷·네이밍 변경이 0건이다(`git diff`로 확인).',
     ...(propsCheck ? [PROPS_CHECK_ITEM] : []),
     ...(tokenCheck ? [TOKEN_CHECK_ITEM] : []),
+    ...(viewportCheck ? [VIEWPORT_CHECK_ITEM] : []),
     '',
     '## 반영 확인',
     '- 브라우저 확인 도구가 있으면(예: chrome-devtools-mcp): 이 익스텐션이 설치되지 않은 별도 브라우저에서 위에 적힌 페이지 URL을 새로 열고, 각 항목 요소의 계산값을 `after`와 비교해 어긋난 항목을 보고해 주세요.',
@@ -164,6 +168,12 @@ function changesPrompt(
       '- `(React 런타임 위치)`·`(라인 미확인)` 항목은 빌드 플러그인 없이 React 런타임에서 얻은 위치입니다. `(라인 미확인)`은 줄이 수십 행 어긋날 수 있으니 파일·컴포넌트 이름과 `요소`로 확인한 뒤 반영하세요.',
     );
   }
+  const hasStyleViewport = changes.some((c) => c.viewport !== undefined);
+  if (hasStyleViewport) {
+    lines.push(
+      '- `뷰포트`는 변경 기록 시점의 화면 폭(`window.innerWidth`)과 기본 구간(`mobile` <768 / `tablet` <1024 / `desktop`)입니다. 전역 스타일 대신 해당 구간 미디어 쿼리에 반영할지 판단하세요(768/1024는 기본값이며 프로젝트의 실제 브레이크포인트가 우선입니다).',
+    );
+  }
   const allUrls = [...changes.map((c) => c.pageUrl), ...contentChanges.map((c) => c.pageUrl)];
   const urls = new Set(allUrls);
   // 모두 같은 페이지면 머리에 1번만, 다르면 항목마다 적는다(FR-7).
@@ -182,6 +192,7 @@ function changesPrompt(
       `- 이전 값: ${beforeText(c)}`,
       `- 새 값: ${valueText(c)}`,
     );
+    if (c.viewport) lines.push(`- 뷰포트: ${c.viewport.breakpoint} (${c.viewport.width}px)`);
     if (c.stale) lines.push('- 주의: 페이지 표시가 바뀌었을 수 있음. 새로고침·HMR로 요소가 교체되었을 수 있습니다.');
     if (commonUrl === null) lines.push(`- 페이지: ${c.pageUrl}`);
   }
@@ -211,6 +222,7 @@ function changesPrompt(
           `- 삭제 대상: ${target}`,
         );
       }
+      if (c.viewport) lines.push(`- 뷰포트: ${c.viewport.breakpoint} (${c.viewport.width}px)`);
       if (c.stale) lines.push('- 주의: 페이지 표시가 바뀌었을 수 있음. 새로고침·HMR로 요소가 교체되었을 수 있습니다.');
       if (commonUrl === null) lines.push(`- 페이지: ${c.pageUrl}`);
     }
@@ -225,6 +237,7 @@ function changesPrompt(
         totalCount,
         changes.some((c) => c.props !== undefined),
         changes.some((c) => c.token !== undefined),
+        hasStyleViewport,
       ),
     );
   }
