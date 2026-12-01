@@ -4,7 +4,8 @@ import * as z from 'zod/v4';
 import type { CommentStore } from './comment-store.js';
 import { ContentChangeStore } from './content-store.js';
 import { withProtectionWarning } from './protection.js';
-import { PendingChangeSchema, PendingContentChangeSchema, ScreenCommentSchema } from './schema.js';
+import { ListedScreenCommentSchema, PendingChangeSchema, PendingContentChangeSchema } from './schema.js';
+import { ScreenshotStore } from './screenshot-store.js';
 import type { ChangeStore } from './store.js';
 
 export const SERVER_NAME = 'domirror';
@@ -23,6 +24,7 @@ export function createMcpFactory(
   store: ChangeStore,
   commentStore: CommentStore,
   contentStore: ContentChangeStore = new ContentChangeStore(),
+  screenshotStore: ScreenshotStore = new ScreenshotStore(),
 ): () => McpServer {
   return () => {
     const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION });
@@ -40,11 +42,18 @@ export function createMcpFactory(
           ' An optional token ({name, value}) indicates that after references a CSS custom property token (var(--name)) along with its resolved value at edit time — apply the token reference rather than hardcoding the literal resolved value.' +
           ' An optional viewport ({width, breakpoint}) records the window.innerWidth (px) and default breakpoint bucket (mobile <768, tablet <1024, desktop >=1024) at edit time — use it to decide whether to place the change inside a matching media query (prefer the project\'s own breakpoints over the default thresholds).' +
           ' An optional source.precision tells how the location was obtained: absent = build plugin location (exact); "exact" = React runtime location with a confirmed line; "line-unverified" = React runtime estimate whose line may be off by tens of lines — confirm by file, component name and selectorHint before editing.' +
+          ' When hasScreenshot is true, call get_screenshot with the change id to inspect the cropped element image.' +
           ' For text edits and element removal changes, use list_pending_content_changes.',
         outputSchema: z.object({ changes: z.array(PendingChangeSchema) }),
         annotations: { readOnlyHint: true },
       },
-      () => jsonResult({ changes: store.listPending().map(withProtectionWarning) }),
+      () =>
+        jsonResult({
+          changes: store.listPending().map((item) => {
+            const base = withProtectionWarning(item);
+            return screenshotStore.has(item.id, 'change') ? { ...base, hasScreenshot: true } : base;
+          }),
+        }),
     );
 
     server.registerTool(
@@ -56,7 +65,11 @@ export function createMcpFactory(
         outputSchema: z.object({ applied: z.array(z.string()), notFound: z.array(z.string()) }),
         annotations: { idempotentHint: true },
       },
-      ({ ids }) => jsonResult(store.markApplied(ids)),
+      ({ ids }) => {
+        const result = store.markApplied(ids);
+        if (result.applied.length > 0) screenshotStore.deleteMany(result.applied);
+        return jsonResult(result);
+      },
     );
 
     server.registerTool(
@@ -67,11 +80,17 @@ export function createMcpFactory(
           'Returns comments written on the page in the browser that are still open. ' +
           'Each comment has the source location (file:line:column, inherited), selector hint, page URL, body, status and id. ' +
           'Comments made on React apps without the build plugin also carry an optional component field (name, definition and call-site positions, owner chain, and location precision; line-unverified means the line is approximate). ' +
+          'When hasScreenshot is true, call get_screenshot with the comment id to inspect the cropped element image. ' +
           'To apply a comment, open the source at the reported location (or the component definition when the element location is approximate), make the change the body asks for, then call mark_comments_resolved with its id.',
-        outputSchema: z.object({ comments: z.array(ScreenCommentSchema) }),
+        outputSchema: z.object({ comments: z.array(ListedScreenCommentSchema) }),
         annotations: { readOnlyHint: true },
       },
-      () => jsonResult({ comments: commentStore.listOpen() }),
+      () =>
+        jsonResult({
+          comments: commentStore
+            .listOpen()
+            .map((item) => (screenshotStore.has(item.id, 'comment') ? { ...item, hasScreenshot: true } : item)),
+        }),
     );
 
     server.registerTool(
@@ -85,7 +104,11 @@ export function createMcpFactory(
         outputSchema: z.object({ resolved: z.array(z.string()), notFound: z.array(z.string()) }),
         annotations: { idempotentHint: true },
       },
-      ({ ids }) => jsonResult(commentStore.markResolved(ids)),
+      ({ ids }) => {
+        const result = commentStore.markResolved(ids);
+        if (result.resolved.length > 0) screenshotStore.deleteMany(result.resolved);
+        return jsonResult(result);
+      },
     );
 
     server.registerTool(
@@ -97,11 +120,18 @@ export function createMcpFactory(
           'Text entries include before, after, and word-level diff; removal entries include tag and textPreview. ' +
           'Text may come from JSX literals, props, constants, or i18n keys — inspect the source to decide where to apply the change. ' +
           'Changes whose source is in a protected area carry a warning field; confirm with the user before editing the original.' +
-          ' An optional viewport ({width, breakpoint}) records the window.innerWidth (px) and default breakpoint bucket (mobile <768, tablet <1024, desktop >=1024) at edit time.',
+          ' An optional viewport ({width, breakpoint}) records the window.innerWidth (px) and default breakpoint bucket (mobile <768, tablet <1024, desktop >=1024) at edit time.' +
+          ' When hasScreenshot is true, call get_screenshot with the content change id to inspect the cropped element image.',
         outputSchema: z.object({ changes: z.array(PendingContentChangeSchema) }),
         annotations: { readOnlyHint: true },
       },
-      () => jsonResult({ changes: contentStore.listPending().map(withProtectionWarning) }),
+      () =>
+        jsonResult({
+          changes: contentStore.listPending().map((item) => {
+            const base = withProtectionWarning(item);
+            return screenshotStore.has(item.id, 'content_change') ? { ...base, hasScreenshot: true } : base;
+          }),
+        }),
     );
 
     server.registerTool(
@@ -114,7 +144,70 @@ export function createMcpFactory(
         outputSchema: z.object({ applied: z.array(z.string()), notFound: z.array(z.string()) }),
         annotations: { idempotentHint: true },
       },
-      ({ ids }) => jsonResult(contentStore.markApplied(ids)),
+      ({ ids }) => {
+        const result = contentStore.markApplied(ids);
+        if (result.applied.length > 0) screenshotStore.deleteMany(result.applied);
+        return jsonResult(result);
+      },
+    );
+
+    server.registerTool(
+      'get_screenshot',
+      {
+        title: 'Get element screenshot',
+        description:
+          'Retrieve a cropped element screenshot captured for a specific style change, comment, or content change ID.',
+        inputSchema: z.object({
+          targetId: z.string().min(1).describe('ID of the style change, comment, or content change'),
+          targetType: z
+            .enum(['change', 'comment', 'content_change'])
+            .optional()
+            .describe('Optional target type filter to disambiguate or verify'),
+        }),
+        annotations: { readOnlyHint: true },
+      },
+      ({ targetId, targetType }) => {
+        const shot = screenshotStore.get(targetId, targetType);
+        if (!shot) {
+          return {
+            content: [
+              {
+                type: 'text' as const,
+                text: JSON.stringify({
+                  found: false,
+                  targetId,
+                  message: 'No screenshot found for the given targetId.',
+                }),
+              },
+            ],
+            isError: false,
+          };
+        }
+
+        return {
+          content: [
+            {
+              type: 'image' as const,
+              data: shot.dataBase64,
+              mimeType: shot.mimeType,
+            },
+            {
+              type: 'text' as const,
+              text: JSON.stringify({
+                found: true,
+                targetId: shot.targetId,
+                targetType: shot.targetType,
+                mimeType: shot.mimeType,
+                width: shot.width,
+                height: shot.height,
+                byteLength: shot.byteLength,
+                url: shot.url,
+                capturedAt: shot.capturedAt,
+              }),
+            },
+          ],
+        };
+      },
     );
 
     return server;

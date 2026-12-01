@@ -5,12 +5,11 @@
 ## 요약
 | 상태 | planned | active | hold | done | cancel | **합계** |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| 건수 | 4 | 1 | 0 | 21 | 0 | **26** |
+| 건수 | 3 | 1 | 0 | 22 | 0 | **26** |
 
 ## Planned (미착수)
 | ID | 제목 | 우선순위 | 태스크 | 갱신 |
 | :--- | :--- | :--- | :--- | :--- |
-| [INT-023](planned/INT-023-element-screenshot-mcp/intent.md) | 요소·코멘트 단위 스크린샷 캡처와 MCP 제공 | P2 | 0/1 | 2026-12-01 |
 | [INT-024](planned/INT-024-pseudo-state-inspect-force/intent.md) | 의사 상태(:hover·:focus·:active) 스타일 조회·강제와 상태별 편집 | P2 | 0/1 | 2026-12-01 |
 | [INT-025](planned/INT-025-preview-toggle-export/intent.md) | 원본↔변경 미리보기 일괄 토글과 변경 내역 파일 내보내기 | P2 | 0/1 | 2026-12-01 |
 | [INT-026](planned/INT-026-change-status-handoff-wait/intent.md) | 변경·코멘트 처리 상태 3단계와 에이전트 핸드오프 대기 도구 | P2 | 0/1 | 2026-12-01 |
@@ -18,7 +17,7 @@
 ## Active (작업 중)
 | ID | 제목 | 우선순위 | 태스크 | 갱신 |
 | :--- | :--- | :--- | :--- | :--- |
-| [INT-022](active/INT-022-viewport-breakpoint-tag/intent.md) | 변경 내역의 뷰포트 폭·브레이크포인트 기록과 전달 | P2 | 4/4 | 2026-12-01 |
+| [INT-023](active/INT-023-element-screenshot-mcp/intent.md) | 요소·코멘트 단위 스크린샷 캡처와 MCP 제공 | P2 | 0/6 | 2026-12-01 |
 
 ## Hold (보류)
 | ID | 제목 | 보류 사유 | 재개 조건 | 갱신 |
@@ -48,6 +47,7 @@
 | [INT-019](done/INT-019-text-dom-edit/intent.md) | 화면 텍스트·DOM 구조 편집과 변경 내역·MCP 전달 | 2026-11-30 | `ContentChange`(`text`·`remove`) 별도 계약·`wordDiff`·`content-log`/`content-preview`(E-7 `suspendRemove`/`reapplyAllRemoved`)·`POST /content-changes`·MCP `list_pending_content_changes`/`mark_content_changes_applied`·`sendAllChanges`(E-6)·프롬프트·패널 UI·README 반영(4/4). `lint`·`typecheck`·`build` Exit 0, `test` 48파일 648테스트 통과, Chrome CDP AC-12~AC-15·무회귀·콘솔 에러 0건, 게이트 필수(하드) 2-pass+E-7 수정 후 재판정 `PASS` ([result.md](done/INT-019-text-dom-edit/result.md)) |
 | [INT-020](done/INT-020-editable-property-expansion/intent.md) | CSS 편집 패널 속성 확장 — 테두리·모서리·그림자·투명도 | 2026-11-30 | P2 · 3/3 완료 |
 | [INT-021](done/INT-021-multi-select-batch-apply/intent.md) | 다중 요소 선택과 같은 종류 요소 일괄 CSS 적용 | 2026-11-30 | P2 · 1/1 완료 |
+| [INT-022](done/INT-022-viewport-breakpoint-tag/intent.md) | 변경 내역의 뷰포트 폭·브레이크포인트 기록과 전달 | 2026-12-01 | `Breakpoint`·`Viewport` 선택 계약·서버 `ViewportSchema`·MCP 설명·`viewport.ts`·3지점 기록·스타일 구간별 중복 키(`|@<breakpoint>`)·저장 복원 정제·패널 배지/충돌 경고·프롬프트 미디어 쿼리 안내·`README.md` 반영(4/4, 커밋 `3590ed0`, `v0.1.79`). `typecheck`·`lint`·`test`(50파일 690건)·`build` Exit 0, 게이트 필수(하드) 2-pass `PASS` ([result.md](done/INT-022-viewport-breakpoint-tag/result.md)) |
 
 ## Cancelled (취소)
 | ID | 제목 | 취소 사유 | 취소일 |

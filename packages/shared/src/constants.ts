@@ -8,6 +8,7 @@ export const MCP_PATH = '/mcp';
 export const HEALTH_PATH = '/health';
 export const COMMENTS_PATH = '/comments';
 export const CONTENT_CHANGES_PATH = '/content-changes';
+export const SCREENSHOTS_PATH = '/screenshots';
 /** main world 브리지 ↔ content script 메시지 채널 태그(FR-1). */
 export const BRIDGE_CHANNEL = 'domirror:bridge';
 /** 브리지가 대상 요소를 찾는 일회용 마커 속성. 값은 요청 id다(FR-1·D-S2). */

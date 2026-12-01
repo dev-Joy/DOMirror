@@ -2,6 +2,8 @@ import {
   DEFAULT_PORT,
   DOMIRROR_ATTR,
   formatSourceLocation,
+  type CaptureRect,
+  type CaptureTarget,
   type ContentChangeInput,
   type ContentToWorkerCommentsMessage,
   type ContentToWorkerMessage,
@@ -13,6 +15,7 @@ import {
 import { changeKey, diffLog, mergeLoaded, restoreStale, type LocalChange } from './change-log.js';
 import { ChangeSync, type LogDiff } from './change-sync.js';
 import {
+  contentChangeKey,
   diffContentLog,
   mergeLoadedContent,
   restoreStaleContent,
@@ -86,6 +89,7 @@ import {
   type PropsInspector,
 } from './props-inspector.js';
 import { isValidPort } from './relay.js';
+import { toCaptureRect } from './screenshot.js';
 import {
   LINE_UNVERIFIED,
   normalizeRuntimeResult,
@@ -253,7 +257,12 @@ interface Panel {
 
 interface SendHandlers {
   /** 전송할 변경 목록 스냅샷과 위치가 없어 제외된 건수. 1건 이상이면 응답 처리까지 편집·되돌리기를 잠근다. */
-  collect(): { changes: StyleChangeInput[]; contentChanges: ContentChangeInput[]; excluded: number };
+  collect(): {
+    changes: StyleChangeInput[];
+    contentChanges: ContentChangeInput[];
+    captureTargets: CaptureTarget[];
+    excluded: number;
+  };
   /** 전송 성공 시 보낸 항목을 내역에서 뺀다(FR-9·E-4·INT-019 E-6). */
   onSent(changes: StyleChangeInput[], contentChanges: ContentChangeInput[]): void;
   /** 응답 처리 끝(성공·실패·예외 공통): 잠금을 풀고 편집 필드·변경 목록을 다시 그린다. */
@@ -273,11 +282,22 @@ interface SendHandlers {
   /** 프로젝트 루트 설정 변경(INT-017 FR-6). */
   onRootChange(raw: string): void;
   comments: {
-    /** `pending`·`failed` 코멘트를 `sending`으로 바꾸고 보낼 본문을 돌려준다(FR-3·E-5). */
-    beginSend(ids: readonly string[]): ScreenCommentInput[];
+    /** `pending`·`failed` 코멘트를 `sending`으로 바꾸고 보낼 본문과 캡처 대상을 돌려준다(FR-3·E-5·INT-023 FR-1). */
+    beginSend(ids: readonly string[]): { comments: ScreenCommentInput[]; captureTargets: CaptureTarget[] };
     /** 응답을 코멘트 상태에 반영한다(성공 `sent`·실패 `failed`). */
     finishSend(ids: readonly string[], result: SendResult): void;
   };
+}
+
+function firstVisibleCaptureRect(elements: readonly unknown[]): CaptureRect | null {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  for (const candidate of elements) {
+    if (!(candidate instanceof Element) || !candidate.isConnected) continue;
+    const rect = toCaptureRect(candidate.getBoundingClientRect(), vw, vh);
+    if (rect) return rect;
+  }
+  return null;
 }
 
 function errorMessage(error: unknown): string {
@@ -487,7 +507,7 @@ function createPanel(handlers: SendHandlers): Panel {
       setStatus('error', '포트는 1~65535 사이의 정수여야 합니다');
       return;
     }
-    const { changes, contentChanges, excluded } = handlers.collect();
+    const { changes, contentChanges, captureTargets, excluded } = handlers.collect();
     const excludedNote = excluded > 0 ? ` (소스 위치 없는 ${excluded}건 제외)` : '';
     if (changes.length === 0 && contentChanges.length === 0) {
       setStatus('info', `보낼 변경 내역이 없습니다${excludedNote}`);
@@ -498,6 +518,7 @@ function createPanel(handlers: SendHandlers): Panel {
       port,
       changes,
       ...(contentChanges.length > 0 ? { contentChanges } : {}),
+      ...(captureTargets.length > 0 ? { captureTargets } : {}),
     };
     sendButton.disabled = true;
     setStatus('info', `전송 중… (127.0.0.1:${port}) · 응답이 올 때까지 편집·되돌리기를 잠급니다`);
@@ -602,12 +623,17 @@ function createPanel(handlers: SendHandlers): Panel {
       setStatus('error', '코멘트 전송 실패: 포트는 1~65535 사이의 정수여야 합니다');
       return;
     }
-    const comments = handlers.comments.beginSend(ids);
+    const { comments, captureTargets } = handlers.comments.beginSend(ids);
     if (comments.length === 0) {
       setStatus('info', '보낼 코멘트가 없습니다');
       return;
     }
-    const message: ContentToWorkerCommentsMessage = { type: 'domirror:send-comments', port, comments };
+    const message: ContentToWorkerCommentsMessage = {
+      type: 'domirror:send-comments',
+      port,
+      comments,
+      ...(captureTargets.length > 0 ? { captureTargets } : {}),
+    };
     setStatus('info', `코멘트 전송 중… (127.0.0.1:${port})`);
     let result: SendResult;
     try {
@@ -1142,13 +1168,27 @@ class EditSession {
     return { source, component, ...(fallbackFrom ? { fallbackFrom } : {}) };
   }
 
-  collect(): { changes: StyleChangeInput[]; contentChanges: ContentChangeInput[]; excluded: number } {
+  collect(): {
+    changes: StyleChangeInput[];
+    contentChanges: ContentChangeInput[];
+    captureTargets: CaptureTarget[];
+    excluded: number;
+  } {
     const changes = this.#tracker.beginSend(this.#log);
     const contentChanges = this.#contentTracker.beginSend(this.#contentLog);
+    const captureTargets: CaptureTarget[] = [];
+    for (const c of changes) {
+      const rect = firstVisibleCaptureRect(this.#tracker.elementsFor(changeKey(c)));
+      if (rect) captureTargets.push({ targetType: 'change', targetId: c.id, rect, url: c.pageUrl });
+    }
+    for (const cc of contentChanges) {
+      const rect = firstVisibleCaptureRect(this.#contentTracker.elementsFor(contentChangeKey(cc)));
+      if (rect) captureTargets.push({ targetType: 'content_change', targetId: cc.id, rect, url: cc.pageUrl });
+    }
     // 보낼 항목이 있으면 tracker가 잠근다. 편집 필드·되돌리기 버튼을 비활성 상태로 다시 그린다.
     if (this.#isSending) this.#renderControls();
     const excluded = this.#log.length - changes.length + (this.#contentLog.length - contentChanges.length);
-    return { changes, contentChanges, excluded };
+    return { changes, contentChanges, captureTargets, excluded };
   }
 
   /**
@@ -1221,11 +1261,19 @@ class EditSession {
     this.#renderControls();
   }
 
-  /** 코멘트 전송 시작: 보낼 본문을 돌려주고 상태를 `sending`으로 바꾼다(FR-3). */
-  beginCommentSend(ids: readonly string[]): ScreenCommentInput[] {
+  /** 코멘트 전송 시작: 보낼 본문과 캡처 대상을 돌려주고 상태를 `sending`으로 바꾼다(FR-3·INT-023 FR-1). */
+  beginCommentSend(ids: readonly string[]): { comments: ScreenCommentInput[]; captureTargets: CaptureTarget[] } {
     const { list, payload } = beginCommentSend(this.#comments, ids);
     if (payload.length > 0) this.#setComments(list);
-    return payload;
+    const captureTargets: CaptureTarget[] = [];
+    for (const c of payload) {
+      const anchor = this.#commentAnchors.get(c.id);
+      const targetEl = anchor && anchor.isConnected ? anchor : resolveCommentTarget(c);
+      if (!targetEl) continue;
+      const rect = firstVisibleCaptureRect([targetEl]);
+      if (rect) captureTargets.push({ targetType: 'comment', targetId: c.id, rect, url: c.pageUrl });
+    }
+    return { comments: payload, captureTargets };
   }
 
   /** 코멘트 전송 결과 반영(성공 `sent`·실패 `failed` + 재전송 버튼, E-5). */

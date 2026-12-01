@@ -1,7 +1,7 @@
 ---
 id: INT-022
 title: 변경 내역의 뷰포트 폭·브레이크포인트 기록과 전달
-status: active
+status: done
 priority: P2
 created: 2026-12-01
 updated: 2026-12-01
@@ -47,3 +47,8 @@ updated_at: 2026-12-01T17:26:28+09:00
 - [x] T-02 [P2] `breakpointOf`·`content.ts` 3지점 기록·`changeKey` 구간별 중복 키 정책 및 저장 복원 검증 (S4~S7) (depends: T-01) (2026-12-01)
 - [x] T-03 [P2] 패널 뷰포트·구간 충돌 경고 표시, AI 프롬프트 미디어 쿼리 안내 및 `README.md` 갱신 (S8~S10) (depends: T-02) (2026-12-01)
 - [x] T-04 [P2] 전체 검증(`pnpm typecheck`·`pnpm lint`·`pnpm test`·`pnpm build`) 통과 (S11) (depends: T-03) (2026-12-01)
+
+## 결과
+- 스타일·콘텐츠 변경의 뷰포트 폭(px)·브레이크포인트(`mobile`·`tablet`·`desktop`) 기록과 구간별 중복 키, 패널 배지·충돌 경고, AI 프롬프트 미디어 쿼리 안내, 서버 스키마·MCP 설명·`README.md`를 하위 호환으로 구현했다(커밋 `3590ed0`, `v0.1.79`).
+- `pnpm typecheck`·`lint`·`test`(50파일 690건)·`build` Exit 0 및 정합성 게이트 `필수(하드)` 2-pass `PASS`(Pass 1 29/29·SSOT 13/13, Pass 2 반증 27건·결함 0건)로 완료했다.
+- 상세: [result.md](result.md)

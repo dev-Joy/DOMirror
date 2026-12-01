@@ -2,12 +2,23 @@ import {
   CHANGES_PATH,
   COMMENTS_PATH,
   CONTENT_CHANGES_PATH,
+  SCREENSHOTS_PATH,
   type ContentChangeInput,
+  type ElementScreenshotInput,
   type ScreenCommentInput,
   type StyleChangeInput,
 } from '@domirror/shared';
 import { describe, expect, it, vi } from 'vitest';
-import { isValidPort, postChanges, postComments, postContentChanges, sendAllChanges } from '../src/relay.js';
+import {
+  chunkScreenshots,
+  isValidPort,
+  postChanges,
+  postComments,
+  postContentChanges,
+  postScreenshots,
+  SCREENSHOT_CHUNK_BASE64_LIMIT,
+  sendAllChanges,
+} from '../src/relay.js';
 
 const change: StyleChangeInput = {
   id: 'chg-1',
@@ -255,6 +266,69 @@ describe('sendAllChanges (INT-019 AC-7·E-6)', () => {
       ok: true,
       accepted: 1,
       content: { ok: false, error: '서버 오류 HTTP 404' },
+    });
+  });
+});
+
+function makeShot(id: string, base64Len = 100): ElementScreenshotInput {
+  return {
+    targetType: 'change',
+    targetId: id,
+    mimeType: 'image/webp',
+    dataBase64: 'A'.repeat(base64Len),
+    width: 100,
+    height: 50,
+    byteLength: Math.max(1, Math.floor((base64Len * 3) / 4)),
+    url: 'http://localhost:5173/',
+    capturedAt: '2026-12-01T09:00:00.000Z',
+  };
+}
+
+describe('chunkScreenshots / postScreenshots (INT-023 AC-3·AC-4)', () => {
+  it('base64 합계가 768 KiB를 초과하면 1 MiB 이내 청크로 분할해 순차 POST한다', async () => {
+    const eachLen = 300 * 1024; // 300 KiB base64 -> 청크당 2장(600 KiB <= 768 KiB), 5장이면 3청크(2,2,1)
+    const items = Array.from({ length: 5 }, (_, i) => makeShot(`shot-${i}`, eachLen));
+    const chunks = chunkScreenshots(items);
+    expect(chunks.map((c) => c.length)).toEqual([2, 2, 1]);
+
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (_input, init) => {
+      const bodyStr = init?.body as string;
+      expect(new TextEncoder().encode(bodyStr).byteLength).toBeLessThanOrEqual(1024 * 1024);
+      const parsed = JSON.parse(bodyStr) as { screenshots: ElementScreenshotInput[] };
+      return jsonResponse(200, { received: parsed.screenshots.length });
+    });
+
+    const result = await postScreenshots(47321, items, fetchImpl);
+    expect(result).toEqual({ ok: true, received: 5 });
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    for (const [url] of fetchImpl.mock.calls) {
+      expect(url).toBe(`http://127.0.0.1:47321${SCREENSHOTS_PATH}`);
+    }
+  });
+
+  it('단일 항목이 768 KiB 이상이어도 단독 청크로 분리한다', () => {
+    const big = makeShot('big', SCREENSHOT_CHUNK_BASE64_LIMIT + 10);
+    const small = makeShot('small', 100);
+    expect(chunkScreenshots([small, big, small]).map((c) => c.map((x) => x.targetId))).toEqual([
+      ['small'],
+      ['big'],
+      ['small'],
+    ]);
+  });
+
+  it('네트워크 오류·413·500 시 예외를 던지지 않고 { ok: false, error }를 반환한다', async () => {
+    const netFail = vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Failed to fetch'));
+    expect((await postScreenshots(47321, [makeShot('s1')], netFail)).ok).toBe(false);
+
+    const status413 = vi.fn<typeof fetch>().mockResolvedValue(jsonResponse(413, { error: 'Request body too large' }));
+    const res413 = await postScreenshots(47321, [makeShot('s1')], status413);
+    expect(res413.ok).toBe(false);
+    if (!res413.ok) expect(res413.error).toContain('413');
+
+    const status500 = vi.fn<typeof fetch>().mockResolvedValue(new Response('err', { status: 500 }));
+    expect(await postScreenshots(47321, [makeShot('s1')], status500)).toEqual({
+      ok: false,
+      error: '서버 오류 HTTP 500',
     });
   });
 });

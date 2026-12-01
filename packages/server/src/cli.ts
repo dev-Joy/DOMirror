@@ -4,6 +4,7 @@ import { DEFAULT_PORT, MCP_PATH } from '@domirror/shared';
 import { CommentStore } from './comment-store.js';
 import { ContentChangeStore } from './content-store.js';
 import { createHttpServer } from './http.js';
+import { ScreenshotStore } from './screenshot-store.js';
 import { ChangeStore } from './store.js';
 
 /** 바인딩 주소는 고정이며 옵션으로 바꿀 수 없다(NFR-1). */
@@ -40,6 +41,7 @@ const server = createHttpServer({
   store: new ChangeStore(),
   commentStore: new CommentStore(),
   contentStore: new ContentChangeStore(),
+  screenshotStore: new ScreenshotStore(),
   extensionId,
 });
 

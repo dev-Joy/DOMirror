@@ -116,6 +116,12 @@ export class AppliedStyles {
     return true;
   }
 
+  /** 변경 항목(key)에 연결된 현재 추적 요소 목록을 반환한다(INT-023 FR-1). */
+  elementsFor(key: string): StyledElement[] {
+    const record = this.#byKey.get(key);
+    return record ? [...record.elements.keys()] : [];
+  }
+
   /** 변경 항목의 각 요소를 자기 편집 전 인라인 값으로 되돌린다(FR-8). 추적 중이 아니면(복원된 항목 등) 아무것도 하지 않는다. */
   revert(key: string): void {
     const record = this.#byKey.get(key);

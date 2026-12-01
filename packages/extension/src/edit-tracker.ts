@@ -41,6 +41,11 @@ export class EditTracker {
     return [];
   }
 
+  /** 변경 항목(key)에 연결된 현재 추적 요소 목록을 반환한다(INT-023 FR-1). */
+  elementsFor(key: string): StyledElement[] {
+    return this.#applied.elementsFor(key);
+  }
+
   /** 전송 대상(위치 있는 항목)을 고른다. 1건 이상이면 응답 처리(finishSend)까지 편집·되돌리기를 잠근다. */
   beginSend(log: readonly LocalChange[]): StyleChangeInput[] {
     const changes = sendable(log);

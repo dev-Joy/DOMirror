@@ -2,10 +2,13 @@ import {
   CHANGES_PATH,
   COMMENTS_PATH,
   CONTENT_CHANGES_PATH,
+  SCREENSHOTS_PATH,
   type ContentChangeInput,
+  type ElementScreenshotInput,
   type PostChangesRequest,
   type PostCommentsRequest,
   type PostContentChangesRequest,
+  type PostScreenshotsRequest,
   type ScreenCommentInput,
   type SendChangesResult,
   type SendResult,
@@ -14,6 +17,10 @@ import {
 
 /** 서버가 응답하지 않을 때 패널이 무한 대기하지 않도록 끊는 시간. */
 export const RELAY_TIMEOUT_MS = 10_000;
+/** 1회 POST /screenshots 청크의 base64 문자열 합계 상한(768 KiB, FR-3). */
+export const SCREENSHOT_CHUNK_BASE64_LIMIT = 768 * 1024;
+/** 1회 POST /screenshots 청크당 최대 스크린샷 건수(§6.2). */
+export const MAX_SCREENSHOTS_PER_CHUNK = 50;
 
 export function isValidPort(port: unknown): port is number {
   return typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65535;
@@ -127,4 +134,91 @@ export async function sendAllChanges(
     postContentChanges(port, contentChanges, fetchImpl),
   ]);
   return { ...styleRes, content };
+}
+
+export type PostScreenshotsResult = { ok: true; received: number } | { ok: false; error: string };
+
+/**
+ * 1회 POST 본문이 서버 `MAX_BODY_BYTES`(1 MiB)를 넘지 않도록 스크린샷 배열을 청크로 분할한다(FR-3).
+ * 단일 항목이 `maxBase64Bytes` 이상이면 단독 1건 청크로 분리한다.
+ */
+export function chunkScreenshots(
+  screenshots: readonly ElementScreenshotInput[],
+  maxBase64Bytes = SCREENSHOT_CHUNK_BASE64_LIMIT,
+  maxPerChunk = MAX_SCREENSHOTS_PER_CHUNK,
+): ElementScreenshotInput[][] {
+  const chunks: ElementScreenshotInput[][] = [];
+  let current: ElementScreenshotInput[] = [];
+  let currentBytes = 0;
+
+  for (const item of screenshots) {
+    const itemLen = item.dataBase64.length;
+    if (
+      current.length > 0 &&
+      (current.length >= maxPerChunk || currentBytes + itemLen > maxBase64Bytes)
+    ) {
+      chunks.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+    current.push(item);
+    currentBytes += itemLen;
+    if (currentBytes >= maxBase64Bytes || current.length >= maxPerChunk) {
+      chunks.push(current);
+      current = [];
+      currentBytes = 0;
+    }
+  }
+
+  if (current.length > 0) chunks.push(current);
+  return chunks;
+}
+
+/**
+ * `POST http://127.0.0.1:<port>/screenshots` 청크 순차 전송(FR-3).
+ * 실패 시 예외를 던지지 않고 `{ ok: false, error }`를 반환한다.
+ */
+export async function postScreenshots(
+  port: number,
+  screenshots: readonly ElementScreenshotInput[],
+  fetchImpl: typeof fetch = fetch,
+): Promise<PostScreenshotsResult> {
+  if (screenshots.length === 0) return { ok: true, received: 0 };
+  if (!isValidPort(port)) return { ok: false, error: `잘못된 포트: ${String(port)}` };
+
+  const endpoint = `http://127.0.0.1:${port}${SCREENSHOTS_PATH}`;
+  const chunks = chunkScreenshots(screenshots);
+  let totalReceived = 0;
+
+  for (const chunk of chunks) {
+    let res: Response;
+    try {
+      res = await fetchImpl(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ screenshots: chunk } satisfies PostScreenshotsRequest),
+        signal: AbortSignal.timeout(RELAY_TIMEOUT_MS),
+      });
+    } catch (error) {
+      return { ok: false, error: `서버에 연결할 수 없습니다(${endpoint}): ${errorMessage(error)}` };
+    }
+
+    if (!res.ok) {
+      const detail = await readServerError(res);
+      return { ok: false, error: `서버 오류 HTTP ${res.status}${detail ? `: ${detail}` : ''}` };
+    }
+
+    let body: unknown;
+    try {
+      body = await res.json();
+    } catch {
+      return { ok: false, error: '서버 응답을 해석할 수 없습니다' };
+    }
+    if (!body || typeof body !== 'object' || !('received' in body) || typeof body.received !== 'number') {
+      return { ok: false, error: '서버 응답 형식이 올바르지 않습니다' };
+    }
+    totalReceived += body.received;
+  }
+
+  return { ok: true, received: totalReceived };
 }

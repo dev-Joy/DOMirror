@@ -81,7 +81,7 @@ export interface ProtectedAreaWarning {
   message: string;
 }
 
-export type PendingChange = StyleChange & { warning?: ProtectedAreaWarning };
+export type PendingChange = StyleChange & { warning?: ProtectedAreaWarning; hasScreenshot?: boolean };
 
 export type StyleChangeInput = Omit<StyleChange, 'status'>;
 
@@ -105,6 +105,7 @@ export type ContentToWorkerMessage = {
   port: number;
   changes: StyleChangeInput[];
   contentChanges?: ContentChangeInput[];
+  captureTargets?: CaptureTarget[];
 };
 
 export type WorkerToContentMessage = { type: 'domirror:toggle' };
@@ -148,7 +149,7 @@ export type ContentChange = TextContentChange | RemoveContentChange;
 
 export type ContentChangeInput = Omit<TextContentChange, 'status'> | Omit<RemoveContentChange, 'status'>;
 
-export type PendingContentChange = ContentChange & { warning?: ProtectedAreaWarning };
+export type PendingContentChange = ContentChange & { warning?: ProtectedAreaWarning; hasScreenshot?: boolean };
 
 export interface PostContentChangesRequest {
   changes: ContentChangeInput[];
@@ -206,4 +207,50 @@ export type ContentToWorkerCommentsMessage = {
   type: 'domirror:send-comments';
   port: number;
   comments: ScreenCommentInput[];
+  captureTargets?: CaptureTarget[];
 };
+
+export type ScreenshotTargetType = 'change' | 'comment' | 'content_change';
+
+export type ScreenshotMimeType = 'image/webp' | 'image/jpeg' | 'image/png';
+
+export interface CaptureRect {
+  /** CSS px 기준 뷰포트 좌표 */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  viewportWidth: number;
+  viewportHeight: number;
+}
+
+export interface CaptureTarget {
+  targetType: ScreenshotTargetType;
+  targetId: string;
+  rect: CaptureRect;
+  url: string;
+}
+
+export interface ElementScreenshotInput {
+  targetType: ScreenshotTargetType;
+  targetId: string;
+  mimeType: ScreenshotMimeType;
+  /** data: URL 접두사 없는 순수 Base64 문자열 */
+  dataBase64: string;
+  width: number;
+  height: number;
+  /** 디코딩된 바이너리 바이트 크기 */
+  byteLength: number;
+  url: string;
+  capturedAt: string;
+}
+
+export type ElementScreenshot = ElementScreenshotInput;
+
+export interface PostScreenshotsRequest {
+  screenshots: ElementScreenshotInput[];
+}
+
+export interface PostScreenshotsResponse {
+  received: number;
+}

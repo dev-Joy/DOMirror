@@ -2,6 +2,18 @@
 
 이 파일은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따르며, `z_skill_git_commit`이 `main`/`master` 커밋 시 버전과 함께 자동 갱신합니다.
 
+## [0.1.80] - 2026-12-01
+
+### Added
+
+- 익스텐션 변경·코멘트 전송 시 대상 요소 영역을 자동 캡처·크롭(`16px` 패딩, 최대 `1280px`, `256 KiB` 이하 압축)해 로컬 서버(`POST /screenshots`)로 청크 전송하는 기능 추가 (INT-023)
+- 서버 메모리 전용 `ScreenshotStore`(최대 `100`건·`20 MiB` FIFO 퇴거) 및 7번째 MCP 도구 `get_screenshot` 추가
+
+### Changed
+
+- `list_pending_changes`, `list_comments`, `list_pending_content_changes` 응답에 스크린샷 보유 시 선택 필드 `hasScreenshot: true` 추가
+- `mark_changes_applied`, `mark_comments_resolved`, `mark_content_changes_applied` 호출 시 연결된 스크린샷 자동 정리 및 `README.md` MCP 도구 문서 갱신
+
 ## [0.1.79] - 2026-12-01
 
 ### Added

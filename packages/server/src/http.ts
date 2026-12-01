@@ -5,9 +5,11 @@ import {
   CONTENT_CHANGES_PATH,
   HEALTH_PATH,
   MCP_PATH,
+  SCREENSHOTS_PATH,
   type HealthResponse,
   type PostChangesResponse,
   type PostCommentsResponse,
+  type PostScreenshotsResponse,
 } from '@domirror/shared';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { localhostHostValidation, toNodeHandler } from '@modelcontextprotocol/node';
@@ -15,7 +17,13 @@ import type { CommentStore } from './comment-store.js';
 import { ContentChangeStore } from './content-store.js';
 import { createMcpFactory, SERVER_NAME, SERVER_VERSION } from './mcp.js';
 import { isOriginAllowed } from './origin.js';
-import { PostChangesRequestSchema, PostCommentsRequestSchema, PostContentChangesRequestSchema } from './schema.js';
+import {
+  PostChangesRequestSchema,
+  PostCommentsRequestSchema,
+  PostContentChangesRequestSchema,
+  PostScreenshotsRequestSchema,
+} from './schema.js';
+import { ScreenshotStore } from './screenshot-store.js';
 import type { ChangeStore } from './store.js';
 
 /** `POST /changes`·`/comments`·`/mcp` 공통 본문 상한. */
@@ -126,7 +134,22 @@ async function handlePostContentChanges(
   sendJson(res, 200, { accepted: ids.length, ids } satisfies PostChangesResponse);
 }
 
-/** 라우트 핸들러 공통 예외 응답(`/changes`·`/comments`·`/content-changes` 동일 문구). */
+async function handlePostScreenshots(
+  req: IncomingMessage,
+  res: ServerResponse,
+  store: ScreenshotStore,
+): Promise<void> {
+  const parsed = PostScreenshotsRequestSchema.safeParse(await readJson(req));
+  if (!parsed.success) {
+    sendJson(res, 400, { error: 'Invalid request body', issues: parsed.error.issues });
+    return;
+  }
+
+  const received = store.upsert(parsed.data.screenshots);
+  sendJson(res, 200, { received } satisfies PostScreenshotsResponse);
+}
+
+/** 라우트 핸들러 공통 예외 응답(`/changes`·`/comments`·`/content-changes`·`/screenshots` 동일 문구). */
 function respondError(res: ServerResponse, error: unknown): void {
   if (res.headersSent) return;
   if (error instanceof HttpError) {
@@ -141,12 +164,14 @@ export function createHttpServer(opts: {
   store: ChangeStore;
   commentStore: CommentStore;
   contentStore?: ContentChangeStore;
+  screenshotStore?: ScreenshotStore;
   extensionId?: string;
 }): Server {
   const { store, commentStore, extensionId } = opts;
   const contentStore = opts.contentStore ?? new ContentChangeStore();
+  const screenshotStore = opts.screenshotStore ?? new ScreenshotStore();
   const validateHost = localhostHostValidation();
-  const mcpHandler = createMcpHandler(createMcpFactory(store, commentStore, contentStore));
+  const mcpHandler = createMcpHandler(createMcpFactory(store, commentStore, contentStore, screenshotStore));
   const mcpNodeHandler = toNodeHandler(mcpHandler, { maxRequestBodySize: MAX_BODY_BYTES });
 
   const server = createServer((req, res) => {
@@ -178,6 +203,10 @@ export function createHttpServer(opts: {
     }
     if (pathname === CONTENT_CHANGES_PATH && req.method === 'POST') {
       handlePostContentChanges(req, res, contentStore).catch((error: unknown) => respondError(res, error));
+      return;
+    }
+    if (pathname === SCREENSHOTS_PATH && req.method === 'POST') {
+      handlePostScreenshots(req, res, screenshotStore).catch((error: unknown) => respondError(res, error));
       return;
     }
     sendJson(res, 404, { error: 'Not found' });

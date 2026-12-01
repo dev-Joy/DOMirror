@@ -223,6 +223,15 @@ export class ContentPreviewer {
     return this.#removedElements.has(el);
   }
 
+  /** 변경 항목(key)에 연결된 현재 추적 요소 목록을 반환한다(INT-023 FR-1). */
+  elementsFor(key: string): ContentElement[] {
+    const textRecord = this.#textByKey.get(key);
+    if (textRecord) return [...textRecord.keys()];
+    const removeRecord = this.#removeByKey.get(key);
+    if (removeRecord) return [...removeRecord.keys()];
+    return [];
+  }
+
   /** 항목(key) 단위 원복. 문서에 연결된(`isConnected`) 요소만 복원한다(E-4). */
   revert(key: string): void {
     const textRecord = this.#textByKey.get(key);
@@ -342,6 +351,11 @@ export class ContentEditTracker {
     const changes = sendableContent(log);
     if (changes.length > 0) this.#sending = true;
     return changes;
+  }
+
+  /** 변경 항목(key)에 연결된 현재 추적 요소 목록을 반환한다(INT-023 FR-1). */
+  elementsFor(key: string): ContentElement[] {
+    return this.#previewer.elementsFor(key);
   }
 
   endSend(log: readonly LocalContentChange[], sent: readonly ContentChangeInput[]): LocalContentChange[] {

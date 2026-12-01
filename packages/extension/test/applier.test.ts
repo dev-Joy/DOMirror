@@ -262,5 +262,19 @@ describe('AppliedStyles: 전송 기록·반영 확인', () => {
     expect(applied.sentCount).toBe(0);
     expect(applied.releaseSent(inlineReader)).toEqual([]);
   });
+
+  it('elementsFor(key)는 현재 추적 중인 요소 목록을 반환하고 forget/revert 후 비운다 (INT-023 FR-1)', () => {
+    const a = new FakeElement();
+    const b = new FakeElement();
+    const applied = new AppliedStyles();
+    expect(applied.elementsFor('k')).toEqual([]);
+
+    applied.apply('k', a, 'padding-top', '10px', '0px');
+    applied.apply('k', b, 'padding-top', '12px', '0px');
+    expect(applied.elementsFor('k')).toEqual([a, b]);
+
+    applied.forget('k');
+    expect(applied.elementsFor('k')).toEqual([]);
+  });
 });
 

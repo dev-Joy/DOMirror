@@ -1,6 +1,6 @@
 import type { SendChangesResult, WorkerToContentMessage } from '@domirror/shared';
 import { isSendCommentsMessage, isSendMessage } from './message-guard.js';
-import { postComments, sendAllChanges } from './relay.js';
+import { handleSendCommentsMessage, handleSendMessage } from './worker-handler.js';
 
 const TOP_FRAME = 0;
 
@@ -38,14 +38,14 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse: (r
   if (sender.id !== chrome.runtime.id) return false;
 
   if (isSendMessage(message)) {
-    sendAllChanges(message.port, message.changes, message.contentChanges)
+    handleSendMessage(message, sender.tab?.windowId)
       .then(sendResponse)
       .catch((error: unknown) => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }));
     return true; // 비동기 응답
   }
 
   if (isSendCommentsMessage(message)) {
-    postComments(message.port, message.comments)
+    handleSendCommentsMessage(message, sender.tab?.windowId)
       .then(sendResponse)
       .catch((error: unknown) => sendResponse({ ok: false, error: error instanceof Error ? error.message : String(error) }));
     return true; // 비동기 응답

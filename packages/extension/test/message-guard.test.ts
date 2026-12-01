@@ -56,4 +56,33 @@ describe('isSendMessage', () => {
     expect(isSendMessage({ type: 'domirror:send', port: 47321, changes: [], contentChanges: {} })).toBe(false);
     expect(isSendMessage({ type: 'domirror:send', port: 47321, changes: [], contentChanges: 'bad' })).toBe(false);
   });
+
+  it('captureTargets가 유효한 배열이면 통과하고 형식이 잘못되면 거부한다 (INT-023 AC-3)', () => {
+    const validTarget = {
+      targetType: 'change',
+      targetId: 'chg-1',
+      rect: { x: 10, y: 20, width: 100, height: 40, viewportWidth: 1280, viewportHeight: 720 },
+      url: 'http://localhost:5173/',
+    };
+    expect(isSendMessage({ type: 'domirror:send', port: 47321, changes: [], captureTargets: [validTarget] })).toBe(true);
+    expect(
+      isSendCommentsMessage({ ...commentsMessage, captureTargets: [{ ...validTarget, targetType: 'comment', targetId: 'cmt-1' }] }),
+    ).toBe(true);
+
+    expect(isSendMessage({ type: 'domirror:send', port: 47321, changes: [], captureTargets: 'bad' })).toBe(false);
+    expect(
+      isSendMessage({
+        type: 'domirror:send',
+        port: 47321,
+        changes: [],
+        captureTargets: [{ ...validTarget, targetType: 'unknown' }],
+      }),
+    ).toBe(false);
+    expect(
+      isSendCommentsMessage({
+        ...commentsMessage,
+        captureTargets: [{ ...validTarget, rect: { x: 0, y: 0 } }],
+      }),
+    ).toBe(false);
+  });
 });

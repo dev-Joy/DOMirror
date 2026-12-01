@@ -2,12 +2,14 @@ import type {
   ComponentRuntimeInfo,
   ContentChange,
   ContentChangeInput,
+  ElementScreenshotInput,
   InstanceCount,
   LocationPrecision,
   PendingContentChange,
   PostChangesRequest,
   PostCommentsRequest,
   PostContentChangesRequest,
+  PostScreenshotsRequest,
   ScreenComment,
   ScreenCommentInput,
   StyleChange,
@@ -29,6 +31,14 @@ const STYLE_PROP_MAX = 200;
 export const CONTENT_TEXT_MAX = 2000;
 /** 요소 삭제 텍스트 미리보기 최대 길이(INT-019 FR-5·NFR-5). */
 export const REMOVE_PREVIEW_MAX = 80;
+/** 장당 스크린샷 디코딩 바이트 상한(256 KiB, INT-023 NFR-2). */
+export const MAX_SCREENSHOT_BYTES = 256 * 1024;
+/** 장당 스크린샷 Base64 문자열 최대 길이(INT-023 §6.2). */
+export const MAX_SCREENSHOT_BASE64_LENGTH = 360_000;
+/** 1회 POST /screenshots 요청당 최대 스크린샷 건수(INT-023 §6.2). */
+export const MAX_SCREENSHOTS_PER_REQUEST = 50;
+/** 스크린샷 가로/세로 최대 픽셀 치수(INT-023 §6.2). */
+export const MAX_SCREENSHOT_DIMENSION = 4096;
 /** 런타임 위치의 정확도(INT-011 FR-5). 변경 source에서는 미기재=빌드 플러그인 위치다(INT-013). */
 const LocationPrecisionSchema = z.enum(['exact', 'line-unverified']) satisfies z.ZodType<LocationPrecision>;
 
@@ -100,6 +110,7 @@ export const ProtectedAreaWarningSchema = z.object({
 
 export const PendingChangeSchema = StyleChangeSchema.extend({
   warning: ProtectedAreaWarningSchema.optional(),
+  hasScreenshot: z.boolean().optional(),
 });
 
 export const PostChangesRequestSchema = z.object({
@@ -142,6 +153,10 @@ export const ScreenCommentInputSchema = z.object({
 export const ScreenCommentSchema = ScreenCommentInputSchema.extend({
   status: z.enum(['open', 'resolved']),
 }) satisfies z.ZodType<ScreenComment>;
+
+export const ListedScreenCommentSchema = ScreenCommentSchema.extend({
+  hasScreenshot: z.boolean().optional(),
+});
 
 export const PostCommentsRequestSchema = z.object({
   comments: z.array(ScreenCommentInputSchema),
@@ -190,13 +205,37 @@ export const PendingContentChangeSchema = z.discriminatedUnion('kind', [
   TextContentChangeInputSchema.extend({
     status: z.enum(['pending', 'applied']),
     warning: ProtectedAreaWarningSchema.optional(),
+    hasScreenshot: z.boolean().optional(),
   }),
   RemoveContentChangeInputSchema.extend({
     status: z.enum(['pending', 'applied']),
     warning: ProtectedAreaWarningSchema.optional(),
+    hasScreenshot: z.boolean().optional(),
   }),
 ]) satisfies z.ZodType<PendingContentChange>;
 
 export const PostContentChangesRequestSchema = z.object({
   changes: z.array(ContentChangeInputSchema),
 }) satisfies z.ZodType<PostContentChangesRequest>;
+
+export const ElementScreenshotInputSchema = z.object({
+  targetType: z.enum(['change', 'comment', 'content_change']),
+  targetId: z.string().min(1),
+  mimeType: z.enum(['image/webp', 'image/jpeg', 'image/png']),
+  dataBase64: z
+    .string()
+    .min(1)
+    .max(MAX_SCREENSHOT_BASE64_LENGTH)
+    .regex(/^[A-Za-z0-9+/]+={0,2}$/),
+  width: PositiveInt.max(MAX_SCREENSHOT_DIMENSION),
+  height: PositiveInt.max(MAX_SCREENSHOT_DIMENSION),
+  byteLength: PositiveInt.max(MAX_SCREENSHOT_BYTES),
+  url: z.string().min(1).max(TEXT_MAX),
+  capturedAt: z.string().min(1),
+}) satisfies z.ZodType<ElementScreenshotInput>;
+
+export const PostScreenshotsRequestSchema = z.object({
+  screenshots: z.array(ElementScreenshotInputSchema).min(1).max(MAX_SCREENSHOTS_PER_REQUEST),
+}) satisfies z.ZodType<PostScreenshotsRequest>;
+
+export const postScreenshotsSchema = PostScreenshotsRequestSchema;

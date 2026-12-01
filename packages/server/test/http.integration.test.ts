@@ -6,7 +6,9 @@ import {
   CONTENT_CHANGES_PATH,
   HEALTH_PATH,
   MCP_PATH,
+  SCREENSHOTS_PATH,
   type ContentChangeInput,
+  type ElementScreenshotInput,
   type ScreenCommentInput,
   type StyleChangeInput,
 } from '@domirror/shared';
@@ -50,6 +52,10 @@ function postComments(body: string, headers: Record<string, string> = {}): Promi
 
 function postContentChanges(body: string, headers: Record<string, string> = {}): Promise<RawResponse> {
   return raw({ method: 'POST', path: CONTENT_CHANGES_PATH, headers: { 'Content-Type': 'application/json', ...headers }, body });
+}
+
+function postScreenshots(body: string, headers: Record<string, string> = {}): Promise<RawResponse> {
+  return raw({ method: 'POST', path: SCREENSHOTS_PATH, headers: { 'Content-Type': 'application/json', ...headers }, body });
 }
 
 /** 확장 프로그램 Origin(`origin.ts` 규칙상 허용되는 값). */
@@ -112,6 +118,7 @@ describe('domirror server (HTTP + MCP)', () => {
     try {
       const tools = await client.listTools();
       expect(tools.tools.map((t) => t.name).sort()).toEqual([
+        'get_screenshot',
         'list_comments',
         'list_pending_changes',
         'list_pending_content_changes',
@@ -681,6 +688,195 @@ describe('domirror server (HTTP + MCP)', () => {
         arguments: { ids: ['cnt-vp-txt', 'cnt-vp-rm-legacy'] },
       });
       expect(marked.structuredContent).toEqual({ applied: ['cnt-vp-txt', 'cnt-vp-rm-legacy'], notFound: [] });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('POST /screenshots HTTP 검증: 200 / 400 / 413 / 415 / 403 (INT-023 AC-6)', async () => {
+    const validShot: ElementScreenshotInput = {
+      targetType: 'change',
+      targetId: 'shot-http-1',
+      mimeType: 'image/webp',
+      dataBase64: Buffer.from('fake-webp-bytes').toString('base64'),
+      width: 320,
+      height: 120,
+      byteLength: 15,
+      url: 'http://localhost:5173/',
+      capturedAt: '2026-12-01T09:00:00.000Z',
+    };
+
+    const ok = await postScreenshots(JSON.stringify({ screenshots: [validShot] }), { Origin: EXTENSION_ORIGIN });
+    expect(ok.status).toBe(200);
+    expect(JSON.parse(ok.body)).toEqual({ received: 1 });
+
+    // 스키마 오류: 빈 배열 / 잘못된 base64 / byteLength 초과 → 400
+    expect((await postScreenshots(JSON.stringify({ screenshots: [] }), { Origin: EXTENSION_ORIGIN })).status).toBe(400);
+    expect(
+      (
+        await postScreenshots(
+          JSON.stringify({ screenshots: [{ ...validShot, dataBase64: 'data:image/webp;base64,AAAA' }] }),
+          { Origin: EXTENSION_ORIGIN },
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await postScreenshots(JSON.stringify({ screenshots: [{ ...validShot, byteLength: 256 * 1024 + 1 }] }), {
+          Origin: EXTENSION_ORIGIN,
+        })
+      ).status,
+    ).toBe(400);
+
+    // 비JSON → 415
+    const wrongType = await raw({
+      method: 'POST',
+      path: SCREENSHOTS_PATH,
+      headers: { 'Content-Type': 'text/plain', Origin: EXTENSION_ORIGIN },
+      body: '{}',
+    });
+    expect(wrongType.status).toBe(415);
+
+    // 비허용 Origin → 403
+    const badOrigin = await postScreenshots(JSON.stringify({ screenshots: [validShot] }), {
+      Origin: 'https://evil.example',
+    });
+    expect(badOrigin.status).toBe(403);
+
+    // MAX_BODY_BYTES(1 MiB) 초과 → 413
+    const hugeBody = JSON.stringify({ screenshots: [{ ...validShot, dataBase64: 'A'.repeat(MAX_BODY_BYTES + 100) }] });
+    const tooLarge = await postScreenshots(hugeBody, { Origin: EXTENSION_ORIGIN });
+    expect(tooLarge.status).toBe(413);
+  });
+
+  it('MCP get_screenshot · hasScreenshot 선택 필드 · mark_* 연동 정리 (INT-023 AC-7)', async () => {
+    const chgWithShot: StyleChangeInput = { ...change, id: 'chg-shot-1' };
+    const chgWithoutShot: StyleChangeInput = { ...change, id: 'chg-shot-2', property: 'margin' };
+    const cmtWithShot: ScreenCommentInput = { ...comment, id: 'cmt-shot-1' };
+    const cntWithShot: ContentChangeInput = {
+      id: 'cnt-shot-1',
+      kind: 'text',
+      source: { file: 'src/App.tsx', line: 12, column: 7, inherited: false },
+      selectorHint: 'button.cta',
+      before: '이전',
+      after: '이후',
+      diff: [
+        { op: 'delete', text: '이전' },
+        { op: 'insert', text: '이후' },
+      ],
+      pageUrl: 'http://localhost:5173/',
+      createdAt: '2026-12-01T09:00:00.000Z',
+    };
+
+    expect((await postChanges(JSON.stringify({ changes: [chgWithShot, chgWithoutShot] }), { Origin: EXTENSION_ORIGIN })).status).toBe(200);
+    expect((await postComments(JSON.stringify({ comments: [cmtWithShot] }), { Origin: EXTENSION_ORIGIN })).status).toBe(200);
+    expect((await postContentChanges(JSON.stringify({ changes: [cntWithShot] }), { Origin: EXTENSION_ORIGIN })).status).toBe(200);
+
+    const sampleB64 = Buffer.from('sample-image-payload').toString('base64');
+    const shots: ElementScreenshotInput[] = [
+      {
+        targetType: 'change',
+        targetId: 'chg-shot-1',
+        mimeType: 'image/webp',
+        dataBase64: sampleB64,
+        width: 240,
+        height: 80,
+        byteLength: 20,
+        url: 'http://localhost:5173/',
+        capturedAt: '2026-12-01T09:00:00.000Z',
+      },
+      {
+        targetType: 'comment',
+        targetId: 'cmt-shot-1',
+        mimeType: 'image/jpeg',
+        dataBase64: sampleB64,
+        width: 300,
+        height: 90,
+        byteLength: 20,
+        url: 'http://localhost:5173/',
+        capturedAt: '2026-12-01T09:00:00.000Z',
+      },
+      {
+        targetType: 'content_change',
+        targetId: 'cnt-shot-1',
+        mimeType: 'image/webp',
+        dataBase64: sampleB64,
+        width: 200,
+        height: 60,
+        byteLength: 20,
+        url: 'http://localhost:5173/',
+        capturedAt: '2026-12-01T09:00:00.000Z',
+      },
+    ];
+    expect((await postScreenshots(JSON.stringify({ screenshots: shots }), { Origin: EXTENSION_ORIGIN })).status).toBe(200);
+
+    const client = new Client({ name: 'domirror-test', version: '0.0.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}${MCP_PATH}`)));
+    try {
+      // 1) get_screenshot 정상 조회: content[0]=image, content[1]=text 메타데이터
+      const got = await client.callTool({ name: 'get_screenshot', arguments: { targetId: 'cmt-shot-1' } });
+      expect(got.isError).not.toBe(true);
+      const content = got.content as Array<{ type: string; data?: string; mimeType?: string; text?: string }>;
+      expect(content).toHaveLength(2);
+      expect(content[0]).toEqual({ type: 'image', data: sampleB64, mimeType: 'image/jpeg' });
+      expect(content[1]?.type).toBe('text');
+      expect(JSON.parse(content[1]!.text!)).toEqual({
+        found: true,
+        targetId: 'cmt-shot-1',
+        targetType: 'comment',
+        mimeType: 'image/jpeg',
+        width: 300,
+        height: 90,
+        byteLength: 20,
+        url: 'http://localhost:5173/',
+        capturedAt: '2026-12-01T09:00:00.000Z',
+      });
+
+      // 2) 미존재 ID 및 targetType 불일치 → isError: false + found: false
+      const missing = await client.callTool({ name: 'get_screenshot', arguments: { targetId: 'non-existent' } });
+      expect(missing.isError).toBe(false);
+      expect(JSON.parse((missing.content as Array<{ text: string }>)[0]!.text)).toMatchObject({
+        found: false,
+        targetId: 'non-existent',
+      });
+
+      const mismatched = await client.callTool({
+        name: 'get_screenshot',
+        arguments: { targetId: 'cmt-shot-1', targetType: 'change' },
+      });
+      expect(mismatched.isError).toBe(false);
+      expect(JSON.parse((mismatched.content as Array<{ text: string }>)[0]!.text)).toMatchObject({
+        found: false,
+        targetId: 'cmt-shot-1',
+      });
+
+      // 3) 기존 목록 도구 3개에 hasScreenshot: true 부착 (미보유 항목은 생략)
+      const listedChanges = await client.callTool({ name: 'list_pending_changes', arguments: {} });
+      const pendingChanges = (listedChanges.structuredContent as { changes: { id: string; hasScreenshot?: boolean }[] }).changes;
+      expect(pendingChanges.find((c) => c.id === 'chg-shot-1')?.hasScreenshot).toBe(true);
+      expect(pendingChanges.find((c) => c.id === 'chg-shot-2')).not.toHaveProperty('hasScreenshot');
+
+      const listedComments = await client.callTool({ name: 'list_comments', arguments: {} });
+      const openComments = (listedComments.structuredContent as { comments: { id: string; hasScreenshot?: boolean }[] }).comments;
+      expect(openComments.find((c) => c.id === 'cmt-shot-1')?.hasScreenshot).toBe(true);
+
+      const listedContent = await client.callTool({ name: 'list_pending_content_changes', arguments: {} });
+      const pendingContent = (listedContent.structuredContent as { changes: { id: string; hasScreenshot?: boolean }[] }).changes;
+      expect(pendingContent.find((c) => c.id === 'cnt-shot-1')?.hasScreenshot).toBe(true);
+
+      // 4) mark_* 호출 후 연결된 스크린샷 자동 정리 확인
+      await client.callTool({ name: 'mark_changes_applied', arguments: { ids: ['chg-shot-1', 'chg-shot-2'] } });
+      await client.callTool({ name: 'mark_comments_resolved', arguments: { ids: ['cmt-shot-1'] } });
+      await client.callTool({ name: 'mark_content_changes_applied', arguments: { ids: ['cnt-shot-1'] } });
+
+      for (const id of ['chg-shot-1', 'cmt-shot-1', 'cnt-shot-1']) {
+        const after = await client.callTool({ name: 'get_screenshot', arguments: { targetId: id } });
+        expect(after.isError).toBe(false);
+        expect(JSON.parse((after.content as Array<{ text: string }>)[0]!.text)).toMatchObject({
+          found: false,
+          targetId: id,
+        });
+      }
     } finally {
       await client.close();
     }
