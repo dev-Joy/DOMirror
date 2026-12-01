@@ -281,3 +281,47 @@ describe('EditTracker: 다중 선택 일괄 적용 및 원복 (INT-021 AC-4)', (
   });
 });
 
+describe('EditTracker: 의사 상태 편집 분리·되돌리기·전송 경계 (INT-024 FR-5·FR-7·FR-9)', () => {
+  it('pseudoState 편집은 기본 인라인을 건드리지 않고 pseudoSink로 전달되며, revert·revertAll·endSend가 독립 동작한다', () => {
+    const ops: string[] = [];
+    const tracker = new EditTracker({
+      setEdit: (_el, state, prop, value) => ops.push(`set:${state}:${prop}=${value}`),
+      removeEdit: (_el, state, prop) => ops.push(`rm:${state}:${prop}`),
+      clearEdits: () => ops.push('clear'),
+    });
+    const el = new FakeElement();
+
+    let log = tracker.edit([], el, ch(el, '0px', '12px'));
+    log = tracker.edit(log, el, ch(el, '0px', '20px', { id: 'id-hover', pseudoState: ':hover' }));
+
+    expect(log).toHaveLength(2);
+    expect(el.decls.get(P)).toEqual({ value: '12px', priority: 'important' });
+    expect(ops).toEqual(['set::hover:padding-top=20px']);
+    expect(tracker.elementsFor('src/App.vue:5:7|padding-top|:hover')).toEqual([el]);
+
+    // 개별 되돌리기: 상태 편집만 제거하고 기본 인라인은 유지한다.
+    log = tracker.revert(log, 'id-hover');
+    expect(log).toHaveLength(1);
+    expect(el.decls.get(P)).toEqual({ value: '12px', priority: 'important' });
+    expect(ops).toEqual(['set::hover:padding-top=20px', 'rm::hover:padding-top']);
+
+    // 상태 편집을 다시 기록하고 전송하면 sentCount에는 기본 항목(1건)만 잡힌다(FR-9).
+    log = tracker.edit(log, el, ch(el, '0px', '24px', { id: 'id-hover-2', pseudoState: ':hover' }));
+    const sent = tracker.beginSend(log);
+    expect(sent).toHaveLength(2);
+    log = tracker.endSend(log, sent);
+    tracker.finishSend();
+    expect(log).toEqual([]);
+    expect(tracker.sentCount).toBe(1);
+
+    // suspendBaseInline / resumeBaseInline 위임 확인
+    tracker.suspendBaseInline(el);
+    expect(el.decls.size).toBe(0);
+    tracker.resumeBaseInline(el);
+    expect(el.decls.get(P)).toEqual({ value: '12px', priority: 'important' });
+
+    tracker.restoreAll();
+    expect(ops).toContain('clear');
+  });
+});
+

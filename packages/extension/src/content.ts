@@ -7,6 +7,7 @@ import {
   type ContentChangeInput,
   type ContentToWorkerCommentsMessage,
   type ContentToWorkerMessage,
+  type PseudoState,
   type ScreenCommentInput,
   type SendChangesResult,
   type SendResult,
@@ -49,12 +50,13 @@ import {
   type CommentListItem,
   type CommentPins,
 } from './comment-ui.js';
-import { readAuthoredMap, readBefore } from './css-read.js';
+import { readAuthoredMap, readBefore, readPseudoStyles } from './css-read.js';
 import { collectTokenNames, parseTokenRef, resolveTokens, TOKEN_VALUE_MAX } from './css-tokens.js';
 import { EditTracker } from './edit-tracker.js';
 import { createExplodedView, EXPLODED_VIEW_CSS, type ExplodedView } from './exploded-view.js';
 import { collectDomFallbackLayers } from './layer-collect.js';
 import { normalizeLayerSnapshot } from './layer-model.js';
+import { PseudoStateController } from './pseudo-state.js';
 import {
   canSelectMatching,
   emptySelection,
@@ -740,8 +742,16 @@ function isStyled(el: Element): el is HTMLElement | SVGElement {
 class EditSession {
   readonly #panel: Panel;
   readonly #highlight: SelectionHighlight;
+  /** 의사 상태 강제 미리보기·상태별 편집 오버라이드 컨트롤러(INT-024). */
+  readonly #pseudo = new PseudoStateController();
+  /** 현재 활성 의사 상태의 속성별 작성값 맵(INT-024 FR-5). */
+  #pseudoAuthored: Map<string, string> | null = null;
   /** 적용 이력·전송 중 잠금과 내역 조정(FR-6~9). */
-  readonly #tracker = new EditTracker();
+  readonly #tracker = new EditTracker({
+    setEdit: (el, state, prop, value) => this.#pseudo.setEdit(el as unknown as Element, state, prop, value),
+    removeEdit: (el, state, prop) => this.#pseudo.removeEdit(el as unknown as Element, state, prop),
+    clearEdits: () => this.#pseudo.clearEdits(),
+  });
   /** 텍스트·요소 삭제 미리보기·전송 중 잠금과 내역 조정(INT-019). */
   readonly #contentTracker = new ContentEditTracker();
   readonly #origin = location.origin;
@@ -902,6 +912,7 @@ class EditSession {
   }
 
   select(el: Element): void {
+    this.#clearPseudo();
     this.#selected = el;
     this.#multi = singleSelection(el);
     this.#multiNotice = undefined;
@@ -923,6 +934,7 @@ class EditSession {
       this.#panel.setStatus('info', blockedMessage(reason));
       return;
     }
+    this.#clearPseudo();
     this.#selected = null;
     this.#multi = emptySelection();
     this.#multiNotice = undefined;
@@ -982,6 +994,7 @@ class EditSession {
     );
     const { selection, total } = replaceSelection(anchor, filtered, MAX_MULTI_SELECT);
     this.#multi = selection;
+    const cleared = selection.items.length > 1 && this.#clearPseudo();
     if (total > MAX_MULTI_SELECT) {
       this.#multiNotice = `${total}개 중 ${MAX_MULTI_SELECT}개 선택`;
       this.#panel.setStatus('info', `${this.#multiNotice} (최대 ${MAX_MULTI_SELECT}개)`);
@@ -991,6 +1004,7 @@ class EditSession {
     }
     this.#highlight.setMany(this.#multi.items, this.#multi.anchor);
     this.#renderSelection();
+    if (cleared) this.#renderEditor();
   }
 
   /** 다중 선택 집합을 모두 비운다(INT-021 FR-7). */
@@ -1004,6 +1018,8 @@ class EditSession {
   /** `#multi` 변경 후 `#selected`·강조·패널 UI를 동기화한다. */
   #syncMultiChange(prevAnchor: Element | null): void {
     const nextAnchor = this.#multi.anchor;
+    const cleared =
+      (!nextAnchor || nextAnchor !== prevAnchor || this.#multi.items.length > 1) && this.#clearPseudo();
     this.#selected = nextAnchor;
     this.#highlight.setMany(this.#multi.items, nextAnchor);
     if (!nextAnchor) {
@@ -1028,6 +1044,7 @@ class EditSession {
       return;
     }
     this.#renderSelection();
+    if (cleared) this.#renderEditor();
   }
 
   /** 선택이 바뀌면 이전 런타임 정보와 진행 중 요청을 무효화한다. */
@@ -1103,6 +1120,20 @@ class EditSession {
       canSelectMatching: canSelectMatching(Array.from(el.classList), el.getAttribute(DOMIRROR_ATTR)),
       ...(this.#multiNotice !== undefined ? { notice: this.#multiNotice } : {}),
     };
+    const activePseudo = this.#pseudo.getActive();
+    const isMulti = this.#multi.items.length > 1;
+    const pseudoActive = !isMulti && activePseudo && activePseudo.element === el ? activePseudo : null;
+    const pseudo = {
+      active: pseudoActive ? pseudoActive.state : null,
+      disabled: isMulti,
+      ...(isMulti ? { disabledReason: '의사 상태 강제는 단일 요소 선택에서만 지원됩니다.' } : {}),
+      ...(pseudoActive
+        ? {
+            inaccessibleSheets: pseudoActive.inaccessibleSheets,
+            matchedRuleCount: pseudoActive.matchedRuleCount,
+          }
+        : {}),
+    };
     renderLocation(
       this.#panel.locationSlot,
       {
@@ -1115,12 +1146,51 @@ class EditSession {
         hasPropsTree,
         ...this.#runtimeExtras(el),
         multi,
+        pseudo,
       },
       {
         onSelectMatching: () => this.selectMatching(),
         onClearMulti: () => this.clearMulti(),
+        onTogglePseudo: (state) => this.#togglePseudo(state),
       },
     );
+  }
+
+  /** 의사 상태 강제 토글(INT-024 FR-1·FR-3·FR-5·E-4). */
+  #togglePseudo(state: PseudoState): void {
+    const el = this.#selected;
+    if (!el || !el.isConnected || this.#multi.items.length > 1) return;
+    const current = this.#pseudo.getActive();
+    if (current && current.element === el && current.state === state) {
+      this.#clearPseudo();
+      this.#renderSelection();
+      this.#renderEditor();
+      return;
+    }
+    this.#clearPseudo();
+    if (isStyled(el)) this.#tracker.suspendBaseInline(el);
+    const snapshot = readPseudoStyles(
+      el,
+      state,
+      EDITABLE_PROPERTIES.map((p) => p.name),
+    );
+    this.#pseudo.activate(el, state, snapshot);
+    this.#pseudoAuthored = snapshot.authored;
+    this.#renderSelection();
+    this.#renderEditor();
+  }
+
+  /** 활성 의사 상태를 해제하고 유예했던 기본 인라인 편집값을 복원한다(INT-024 FR-7·E-4). */
+  #clearPseudo(): boolean {
+    const active = this.#pseudo.getActive();
+    if (!active) {
+      this.#pseudoAuthored = null;
+      return false;
+    }
+    this.#pseudo.deactivate();
+    this.#pseudoAuthored = null;
+    if (isStyled(active.element)) this.#tracker.resumeBaseInline(active.element);
+    return true;
   }
 
   /** 현재 선택에 유효한 런타임 정보(없으면 null). */
@@ -1295,6 +1365,8 @@ class EditSession {
     this.#verify = [];
     // 페이지 표시는 원복하고 내역은 저장소에 남긴다(NFR-3·E-6). 전송 기록도 함께 비운다(FR-6).
     // E-7: 삭제 숨김을 먼저 원복한 뒤 CSS 인라인을 원복해야 원본 display가 보장된다.
+    this.#pseudo.dispose();
+    this.#pseudoAuthored = null;
     this.#contentTracker.restoreAll();
     this.#tracker.restoreAll();
   }
@@ -1331,6 +1403,9 @@ class EditSession {
     }
     const tokenName = parseTokenRef(value);
     const viewport = currentViewport(window.innerWidth);
+    const activePseudo = this.#pseudo.getActive();
+    const pseudoState =
+      activePseudo && targets.length === 1 && activePseudo.element === targets[0] ? activePseudo.state : undefined;
     let next = this.#log;
     for (const target of targets) {
       const token =
@@ -1345,6 +1420,13 @@ class EditSession {
       const suspendedRemove = property === 'display' && this.#contentTracker.suspendRemove(target as ContentElement);
       let change: LocalChange;
       try {
+        const before =
+          pseudoState !== undefined
+            ? {
+                authored: this.#pseudoAuthored?.get(property) ?? readAuthoredMap(target, [property])[property] ?? null,
+                computed: getComputedStyle(target).getPropertyValue(property).trim(),
+              }
+            : readBefore(target, property);
         change = {
           id: newId(),
           source,
@@ -1354,10 +1436,11 @@ class EditSession {
           ...(extras.instanceCount ? { instanceCount: extras.instanceCount } : {}),
           ...(styleProps ? { styleProps } : {}),
           ...(token ? { token } : {}),
+          ...(pseudoState !== undefined ? { pseudoState } : {}),
           selectorHint: selectorHint(target),
           property,
           // 적용 전에 읽는다(이 요소의 원래 값 판정에도 쓴다). 같은 key의 연속 편집이면 recordChange가 최초 값을 유지한다.
-          before: readBefore(target, property),
+          before,
           after: value,
           pageUrl: location.href,
           viewport,
@@ -1371,9 +1454,10 @@ class EditSession {
       }
       if (extras.props !== undefined) this.#changeProps.set(changeKey(change), extras.props);
     }
+    const label = pseudoState ? `${property} (${pseudoState}): ${value}` : `${property}: ${value}`;
     this.#panel.setStatus(
       'info',
-      targets.length === 1 ? `${property}: ${value} 적용` : `${property}: ${value} 적용 (${targets.length}개 요소)`,
+      targets.length === 1 ? `${label} 적용` : `${label} 적용 (${targets.length}개 요소)`,
     );
     this.#setLog(next);
     // display는 레이아웃 필드 구성을 바꾸므로 편집기를 다시 그린다(FR-6·FR-8).
@@ -1495,6 +1579,10 @@ class EditSession {
   /** 편집한 요소가 문서에서 분리되면 해당 항목을 stale로 표시한다(E-6·HMR·INT-019 E-4·INT-021 E-4). */
   #checkDetached(): void {
     if (this.#disposed) return;
+    const activePseudo = this.#pseudo.getActive();
+    if (activePseudo && !activePseudo.element.isConnected) {
+      this.#clearPseudo();
+    }
     const pruned = pruneSelection(this.#multi, (item) => item.isConnected);
     if (pruned !== this.#multi) {
       const prevAnchor = this.#selected;
@@ -1544,6 +1632,10 @@ class EditSession {
       const cs = getComputedStyle(styled);
       values = Object.fromEntries(EDITABLE_PROPERTIES.map(({ name }) => [name, cs.getPropertyValue(name)]));
       authored = readAuthoredMap(styled, NON_SELECT_PROPERTIES);
+      const activePseudo = this.#pseudo.getActive();
+      if (activePseudo && activePseudo.element === styled && this.#pseudoAuthored) {
+        for (const [prop, val] of this.#pseudoAuthored) authored[prop] = val;
+      }
     }
     const loadTokens = styled
       ? () => {

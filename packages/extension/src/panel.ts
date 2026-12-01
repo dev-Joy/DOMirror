@@ -1,4 +1,4 @@
-import { formatSourceLocation, type InstanceCount } from '@domirror/shared';
+import { formatSourceLocation, PSEUDO_STATES, type InstanceCount, type PseudoState } from '@domirror/shared';
 import { baseChangeKey, originalValue, type LocalChange } from './change-log.js';
 import type { LocalContentChange } from './content-log.js';
 import type { TextEditability } from './content-preview.js';
@@ -46,11 +46,20 @@ export type LocationView =
         canSelectMatching: boolean;
         notice?: string;
       };
+      /** 의사 상태 강제 토글 UI 정보(INT-024 FR-1·FR-4·E-2). */
+      pseudo?: {
+        active: PseudoState | null;
+        disabled: boolean;
+        disabledReason?: string;
+        inaccessibleSheets?: number;
+        matchedRuleCount?: number;
+      };
     };
 
 export interface LocationHandlers {
   onSelectMatching?(): void;
   onClearMulti?(): void;
+  onTogglePseudo?(state: PseudoState): void;
 }
 
 export const LOCATION_CSS = `
@@ -83,6 +92,33 @@ export const LOCATION_CSS = `
 }
 .loc .multi-btn:hover:not(:disabled) { background: #eaeef2; }
 .loc .multi-btn:disabled { color: #8c959f; background: #f6f8fa; cursor: not-allowed; }
+.loc .pseudo-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 4px 0; }
+.loc .pseudo-btn {
+  padding: 2px 6px;
+  border: 1px solid #d0d7de;
+  border-radius: 4px;
+  background: #f6f8fa;
+  color: #1f2328;
+  font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+  cursor: pointer;
+}
+.loc .pseudo-btn:hover:not(:disabled) { background: #eaeef2; }
+.loc .pseudo-btn[aria-pressed="true"] {
+  background: #0969da;
+  border-color: #0969da;
+  color: #ffffff;
+}
+.loc .pseudo-btn:disabled { color: #8c959f; background: #f6f8fa; cursor: not-allowed; }
+.changes .badge.pseudo {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: #ddf4ff;
+  color: #0969da;
+  font: 10px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  vertical-align: middle;
+}
 `;
 
 const BLOCKED_TEXT: Record<BlockedReason, string> = {
@@ -234,6 +270,42 @@ export function renderLocation(container: HTMLElement, view: LocationView, handl
     }
     box.append(bar);
     if (view.multi.notice) box.append(line('warn', view.multi.notice));
+  }
+
+  if (view.kind === 'selected' && view.pseudo) {
+    const pseudoBar = document.createElement('div');
+    pseudoBar.className = 'pseudo-bar';
+    for (const state of PSEUDO_STATES) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'pseudo-btn';
+      btn.dataset.pseudo = state;
+      btn.textContent = state;
+      btn.setAttribute('aria-pressed', String(view.pseudo.active === state));
+      btn.disabled = view.pseudo.disabled;
+      if (!view.pseudo.disabled) {
+        btn.addEventListener('click', () => handlers?.onTogglePseudo?.(state));
+      }
+      pseudoBar.append(btn);
+    }
+    box.append(pseudoBar);
+    if (view.pseudo.disabled && view.pseudo.disabledReason) {
+      box.append(line('muted', view.pseudo.disabledReason));
+    } else if (view.pseudo.active !== null) {
+      if ((view.pseudo.inaccessibleSheets ?? 0) > 0) {
+        box.append(
+          line(
+            'warn',
+            `외부 출처 스타일시트 ${view.pseudo.inaccessibleSheets}건은 브라우저 보안 정책으로 읽을 수 없어 일부 ${view.pseudo.active} 규칙이 누락될 수 있습니다.`,
+          ),
+        );
+      }
+      if (view.pseudo.matchedRuleCount === 0) {
+        box.append(
+          line('muted', `${view.pseudo.active}에 매칭된 CSS 규칙이 없습니다. 새 값을 입력해 상태 스타일을 추가할 수 있습니다.`),
+        );
+      }
+    }
   }
 
   container.replaceChildren(box);
@@ -680,11 +752,16 @@ export function button(text: string, onClick: () => void, disabled = false): HTM
   return b;
 }
 
-/** 같은 요소·같은 속성(`baseChangeKey`)에 서로 다른 브레이크포인트 구간 항목이 2개 이상 있는 baseKey 집합을 구한다(INT-022). */
+function conflictGroupKey(c: Pick<LocalChange, 'source' | 'selectorHint' | 'property' | 'pseudoState'>): string {
+  const base = baseChangeKey(c);
+  return c.pseudoState ? `${base}|${c.pseudoState}` : base;
+}
+
+/** 같은 요소·같은 속성·같은 의사 상태에 서로 다른 브레이크포인트 구간 항목이 2개 이상 있는 키 집합을 구한다(INT-022·INT-024). */
 export function findBreakpointConflictKeys(log: readonly LocalChange[]): Set<string> {
   const bucketsByBase = new Map<string, Set<string>>();
   for (const c of log) {
-    const base = baseChangeKey(c);
+    const base = conflictGroupKey(c);
     let buckets = bucketsByBase.get(base);
     if (!buckets) {
       buckets = new Set<string>();
@@ -730,11 +807,18 @@ export function renderChanges(
       ? `${formatSourceLocation(c.source)}${c.source.inherited ? ' (조상 위치)' : ''}${precisionSuffix(c.source.precision)}`
       : '소스 위치 없음 — 전송 제외';
     body.append(line(c.source ? 'path' : 'path warn', where));
-    body.append(line('diff', `${c.property}: ${originalValue(c)} → ${c.after}`));
+    const diffLine = line('diff', `${c.property}: ${originalValue(c)} → ${c.after}`);
+    if (c.pseudoState) {
+      const badge = document.createElement('span');
+      badge.className = 'badge pseudo';
+      badge.textContent = c.pseudoState;
+      diffLine.append(badge);
+    }
+    body.append(diffLine);
     if (originalValue(c) === c.after.trim()) body.append(line('muted', '같은 소스의 다른 요소는 원래 값과 다르게 편집되어 있음'));
     body.append(line('muted', c.selectorHint));
     if (c.viewport) body.append(line('muted', formatViewportLabel(c.viewport)));
-    if (conflictKeys.has(baseChangeKey(c))) {
+    if (conflictKeys.has(conflictGroupKey(c))) {
       body.append(line('warn', '다른 구간 변경과 같은 속성 — 화면 미리보기는 마지막 적용값만 보임'));
     }
     if (c.stale) body.append(line('warn', '페이지 표시가 사라졌을 수 있음(새로고침·HMR·재활성화로 요소가 바뀜)'));

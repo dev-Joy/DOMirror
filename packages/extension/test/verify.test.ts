@@ -85,4 +85,17 @@ describe('aggregateStatus / summarize', () => {
     expect(summarize([match, match, mismatch, unknown])).toEqual({ match: 2, mismatch: 1, unverifiable: 1 });
     expect(summarize([])).toEqual({ match: 0, mismatch: 0, unverifiable: 0 });
   });
+
+  it('V-8. pseudoState가 지정되면 read를 호출하지 않고 unverifiable(pseudo-state)을 즉시 반환한다 (INT-024 FR-9)', () => {
+    const el = new FakeElement({ color: 'red' });
+    let readCalls = 0;
+    const read: ReadComputed = () => {
+      readCalls += 1;
+      return 'blue';
+    };
+    const res = measureReleased(el, 'color', 'blue', { value: '', priority: '' }, {}, read, ':hover');
+    expect(res).toEqual({ actual: '', expected: '', status: 'unverifiable', reason: 'pseudo-state' });
+    expect(readCalls).toBe(0);
+    expect(el.decls.get('color')).toEqual({ value: 'red', priority: '' });
+  });
 });

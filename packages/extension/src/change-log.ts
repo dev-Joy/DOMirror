@@ -1,4 +1,10 @@
-import { formatSourceLocation, type ComponentRuntimeInfo, type StyleChangeInput } from '@domirror/shared';
+import {
+  formatSourceLocation,
+  PSEUDO_STATES,
+  type ComponentRuntimeInfo,
+  type PseudoState,
+  type StyleChangeInput,
+} from '@domirror/shared';
 import { isValidStyleToken } from './css-tokens.js';
 import { isComponentRuntimeInfo, normalizeRuntimeInfo } from './runtime-format.js';
 import { toProjectPath } from './source-path.js';
@@ -29,13 +35,22 @@ export function baseChangeKey(c: Pick<LocalChange, 'source' | 'selectorHint' | '
   return `${where}|${c.selectorHint}|${c.property}`;
 }
 
+/** 허용된 의사 상태 4종인지 검사한다(INT-024 E-8). */
+export function isValidPseudoState(value: unknown): value is PseudoState {
+  return typeof value === 'string' && (PSEUDO_STATES as readonly string[]).includes(value);
+}
+
 /**
- * 같은 요소·같은 속성·같은 뷰포트 구간 판정 키(INT-022).
- * `viewport`가 있으면 `|@<breakpoint>`를 덧붙이고, 없으면 `baseChangeKey`와 동일하다.
+ * 같은 요소·같은 속성·같은 뷰포트 구간·같은 의사 상태 판정 키(INT-022·INT-024).
+ * `viewport`·`pseudoState`가 모두 없으면 `baseChangeKey`와 동일하다.
  */
-export function changeKey(c: Pick<LocalChange, 'source' | 'selectorHint' | 'property' | 'viewport'>): string {
-  const base = baseChangeKey(c);
-  return c.viewport ? `${base}|@${c.viewport.breakpoint}` : base;
+export function changeKey(
+  c: Pick<LocalChange, 'source' | 'selectorHint' | 'property' | 'viewport' | 'pseudoState'>,
+): string {
+  let key = baseChangeKey(c);
+  if (c.viewport) key = `${key}|@${c.viewport.breakpoint}`;
+  if (c.pseudoState) key = `${key}|${c.pseudoState}`;
+  return key;
 }
 
 /** 원래 값: 작성 원문이 있으면 그것, 없으면 계산값. 요소의 새 값이 이와 같으면 그 요소는 변경이 없는 것으로 본다. */
@@ -185,6 +200,7 @@ function isLocalChange(value: unknown): value is LocalChange {
     !!c.before &&
     typeof c.before.computed === 'string' &&
     (c.before.authored === null || typeof c.before.authored === 'string') &&
-    (c.source === null || (!!c.source && typeof c.source.file === 'string'))
+    (c.source === null || (!!c.source && typeof c.source.file === 'string')) &&
+    (c.pseudoState === undefined || isValidPseudoState(c.pseudoState))
   );
 }

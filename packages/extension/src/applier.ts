@@ -83,6 +83,8 @@ export class AppliedStyles {
   readonly #originals = new Map<StyledElement, Map<string, PrevInline>>();
   /** 처음 손대기 전 `style` 속성이 있었는지. */
   readonly #hadStyleAttribute = new Map<StyledElement, boolean>();
+  /** 의사 상태 활성 중 일시 유예한 기본 인라인 선언(INT-024 E-4). */
+  readonly #suspended = new Map<StyledElement, Map<string, PrevInline>>();
 
   #restoreOptions(el: StyledElement): RestoreOptions {
     return { removeEmptyStyleAttribute: this.#hadStyleAttribute.get(el) === false };
@@ -108,12 +110,48 @@ export class AppliedStyles {
     if (value.trim() === state.original) {
       restoreStyle(el, property, state.prev, this.#restoreOptions(el));
       record.elements.delete(el);
+      const suspended = this.#suspended.get(el);
+      if (suspended?.has(property)) suspended.set(property, state.prev);
+    } else {
+      const suspended = this.#suspended.get(el);
+      if (suspended?.has(property)) {
+        suspended.set(property, { value, priority: 'important' });
+        const orig = this.#originals.get(el)?.get(property);
+        if (orig) restoreStyle(el, property, orig, this.#restoreOptions(el));
+      }
     }
     if (record.elements.size === 0) {
       this.#byKey.delete(key);
       return false;
     }
     return true;
+  }
+
+  /** 의사 상태 활성 중 기본 인라인 `!important` 편집값이 상태 스타일을 가리지 않도록 일시 유예한다(INT-024 E-4). */
+  suspendElement(el: StyledElement): void {
+    if (this.#suspended.has(el)) return;
+    const originals = this.#originals.get(el);
+    if (!originals || originals.size === 0) return;
+    const saved = new Map<string, PrevInline>();
+    const options = this.#restoreOptions(el);
+    for (const [property, origPrev] of originals) {
+      saved.set(property, {
+        value: el.style.getPropertyValue(property),
+        priority: el.style.getPropertyPriority(property),
+      });
+      restoreStyle(el, property, origPrev, options);
+    }
+    this.#suspended.set(el, saved);
+  }
+
+  /** 의사 상태 해제 시 일시 유예했던 기본 인라인 편집값을 복원한다(INT-024 E-4). */
+  resumeElement(el: StyledElement): void {
+    const saved = this.#suspended.get(el);
+    if (!saved) return;
+    this.#suspended.delete(el);
+    if (!el.isConnected) return;
+    const options = this.#restoreOptions(el);
+    for (const [property, prev] of saved) restoreStyle(el, property, prev, options);
   }
 
   /** 변경 항목(key)에 연결된 현재 추적 요소 목록을 반환한다(INT-023 FR-1). */
@@ -127,7 +165,15 @@ export class AppliedStyles {
     const record = this.#byKey.get(key);
     if (!record) return;
     this.#byKey.delete(key);
-    for (const [el, state] of record.elements) restoreStyle(el, record.property, state.prev, this.#restoreOptions(el));
+    for (const [el, state] of record.elements) {
+      const suspended = this.#suspended.get(el);
+      if (suspended?.has(record.property)) {
+        // 유예 중 기본 항목을 되돌리면 복원 시 부활하지 않도록 유예 스냅샷을 갱신한다(INT-024 E-4).
+        suspended.set(record.property, state.prev);
+        continue;
+      }
+      restoreStyle(el, record.property, state.prev, this.#restoreOptions(el));
+    }
   }
 
   /**
@@ -181,6 +227,8 @@ export class AppliedStyles {
           pending.prev = prev;
           return { actual: '', expected: '', status: 'unverifiable', reason: 'pending-edit' } as const;
         }
+        const suspended = this.#suspended.get(el);
+        if (suspended?.has(record.property)) suspended.set(record.property, prev);
         return measureReleased(el, record.property, record.after, prev, this.#restoreOptions(el), read);
       });
       return {
@@ -221,5 +269,6 @@ export class AppliedStyles {
     this.#sent.clear();
     this.#originals.clear();
     this.#hadStyleAttribute.clear();
+    this.#suspended.clear();
   }
 }

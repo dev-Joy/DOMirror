@@ -503,3 +503,42 @@ describe('viewport 키 분리·병합·전송 (INT-022)', () => {
     expect(out[1]).not.toHaveProperty('viewport');
   });
 });
+
+describe('pseudoState 키 분리·복원 검증·전송 (INT-024 FR-6·E-8)', () => {
+  it('changeKey: pseudoState 없으면 기존 키와 동일하고, 있으면 |<pseudoState>를 덧붙인다', () => {
+    expect(changeKey(change())).toBe('src/App.tsx:12:5|padding-top');
+    expect(changeKey(change({ pseudoState: ':hover' }))).toBe('src/App.tsx:12:5|padding-top|:hover');
+    expect(changeKey(change({ viewport: { width: 375, breakpoint: 'mobile' }, pseudoState: ':focus-visible' }))).toBe(
+      'src/App.tsx:12:5|padding-top|@mobile|:focus-visible',
+    );
+  });
+
+  it('recordChange: 같은 요소·속성의 기본 상태와 :hover 편집은 독립 항목으로 유지된다', () => {
+    let log = recordChange([], change({ id: 'base-1', after: '12px' }), true);
+    log = recordChange(log, change({ id: 'hover-1', after: '20px', pseudoState: ':hover' }), true);
+    expect(log).toHaveLength(2);
+    expect(log[0]).toMatchObject({ id: 'base-1', after: '12px' });
+    expect(log[1]).toMatchObject({ id: 'hover-1', after: '20px', pseudoState: ':hover' });
+
+    log = recordChange(log, change({ id: 'hover-2', after: '24px', pseudoState: ':hover' }), true);
+    expect(log).toHaveLength(2);
+    expect(log[1]).toMatchObject({ id: 'hover-1', after: '24px', pseudoState: ':hover' });
+  });
+
+  it('restoreStale: 유효 pseudoState와 미포함 구버전 항목은 통과하고 비허용 pseudoState는 거부한다 (E-8)', () => {
+    const valid = change({ id: 'ps-ok', pseudoState: ':active' });
+    const legacy = change({ id: 'ps-legacy' });
+    const invalid = { ...change({ id: 'ps-bad' }), pseudoState: ':visited' };
+
+    const restored = restoreStale([valid, legacy, invalid]);
+    expect(restored.map((c) => c.id)).toEqual(['ps-ok', 'ps-legacy']);
+    expect(restored[0].pseudoState).toBe(':active');
+    expect(restored[1]).not.toHaveProperty('pseudoState');
+  });
+
+  it('sendable: pseudoState를 보존하고 미설정 항목은 생략한다', () => {
+    const out = sendable([change({ id: 'id-1', pseudoState: ':hover' }), change({ id: 'id-2', property: 'color' })]);
+    expect(out[0].pseudoState).toBe(':hover');
+    expect(out[1]).not.toHaveProperty('pseudoState');
+  });
+});

@@ -2,6 +2,17 @@
 
 이 파일은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따르며, `z_skill_git_commit`이 `main`/`master` 커밋 시 버전과 함께 자동 갱신합니다.
 
+## [0.1.82] - 2026-12-01
+
+### Added
+
+- 의사 상태(`:hover`, `:focus`, `:focus-visible`, `:active`) 조회·강제 미리보기 및 상태별 편집 지원 (`INT-024`)
+- `@domirror/shared`: `PSEUDO_STATES`, `PseudoState` 타입 및 `StyleChange.pseudoState` 선택 필드 추가
+- `@domirror/server`: `PseudoStateSchema` Zod 검증 및 `list_pending_changes` MCP 도구 설명 확장
+- `@domirror/extension`: `css-read.ts` 의사 클래스 선택자 스캐너(`stripPseudoSelector`)·규칙 수집(`readPseudoStyles`)·크로스 오리진 누락 시트 집계, `pseudo-state.ts` `PseudoStateController` 복제·편집 `<style>` 격리 주입 및 완전 정리, `applier.ts` 기본 인라인 `!important` 일시 유예/복원, 패널 4종 토글 바·상태 배지 및 AI 프롬프트 상태명 직렬화
+- `verify.ts`: 의사 상태 변경 항목의 기본 상태 `getComputedStyle` 비교 제외 경계 추가
+- `README.md`: 의사 상태 사용법 및 알려진 한계(크로스 오리진·조상 전파 미지원 등) 문서화
+
 ## [0.1.81] - 2026-12-01
 
 ### Changed

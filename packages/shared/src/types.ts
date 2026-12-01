@@ -1,3 +1,5 @@
+import type { PSEUDO_STATES } from './constants.js';
+
 export interface InjectResult {
   code: string;
   map: unknown;
@@ -47,6 +49,9 @@ export interface Viewport {
   breakpoint: Breakpoint;
 }
 
+/** 지원하는 의사 상태 4종(INT-024). */
+export type PseudoState = (typeof PSEUDO_STATES)[number];
+
 export interface StyleChange {
   id: string;
   source: {
@@ -72,6 +77,8 @@ export interface StyleChange {
   token?: StyleToken;
   /** 변경 기록 시점의 뷰포트 폭과 기본 구간 이름(선택, INT-022). */
   viewport?: Viewport;
+  /** 편집 대상 의사 상태 (생략 시 기본 상태, INT-024). */
+  pseudoState?: PseudoState;
   status: 'pending' | 'applied';
 }
 

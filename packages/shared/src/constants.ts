@@ -17,3 +17,5 @@ export const BRIDGE_MARKER_ATTR = 'data-domirror-probe';
 export const BRIDGE_TIMEOUT_MS = 300;
 /** owner chain 상한(FR-4). */
 export const BRIDGE_OWNER_MAX = 8;
+/** 지원하는 의사 상태 4종(INT-024). */
+export const PSEUDO_STATES = [':hover', ':focus', ':focus-visible', ':active'] as const;

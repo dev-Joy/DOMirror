@@ -87,6 +87,9 @@ const TOKEN_CHECK_ITEM = '- [ ] 토큰이 표기된 변경은 리터럴 해석�
 /** 뷰포트가 표기된 스타일 변경이 1건 이상일 때만 자가 점검에 붙이는 항목(INT-022). */
 const VIEWPORT_CHECK_ITEM =
   '- [ ] `뷰포트`가 표기된 스타일 변경은 전역 대신 해당 구간 미디어 쿼리(프로젝트 브레이크포인트 기준)에 반영할지 판단했다.';
+/** 의사 상태가 표기된 스타일 변경이 1건 이상일 때만 자가 점검에 붙이는 항목(INT-024 FR-8). */
+const PSEUDO_STATE_CHECK_ITEM =
+  '- [ ] `의사 상태`가 표기된 변경은 기본 규칙이 아닌 해당 의사 클래스 규칙(`:hover`·`:focus`·`:focus-visible`·`:active`)에 반영했다.';
 
 /** 새 값: 값 삭제(빈 문자열)는 `(빈 값)`으로, 토큰 변경은 토큰 이름·해석값을 함께 표기한다(E-3·INT-018 FR-9). */
 function valueText(c: Pick<LocalChange, 'after' | 'token'>): string {
@@ -105,7 +108,13 @@ function beforeText(c: LocalChange): string {
 }
 
 /** 프롬프트 말미의 자가 점검·반영 확인 섹션. 항목이 있을 때만 붙인다(FR-1·FR-3, D-S1). */
-function changesFooter(count: number, propsCheck = false, tokenCheck = false, viewportCheck = false): string[] {
+function changesFooter(
+  count: number,
+  propsCheck = false,
+  tokenCheck = false,
+  viewportCheck = false,
+  pseudoStateCheck = false,
+): string[] {
   return [
     '',
     '## 자가 점검',
@@ -115,6 +124,7 @@ function changesFooter(count: number, propsCheck = false, tokenCheck = false, vi
     ...(propsCheck ? [PROPS_CHECK_ITEM] : []),
     ...(tokenCheck ? [TOKEN_CHECK_ITEM] : []),
     ...(viewportCheck ? [VIEWPORT_CHECK_ITEM] : []),
+    ...(pseudoStateCheck ? [PSEUDO_STATE_CHECK_ITEM] : []),
     '',
     '## 반영 확인',
     '- 브라우저 확인 도구가 있으면(예: chrome-devtools-mcp): 이 익스텐션이 설치되지 않은 별도 브라우저에서 위에 적힌 페이지 URL을 새로 열고, 각 항목 요소의 계산값을 `after`와 비교해 어긋난 항목을 보고해 주세요.',
@@ -174,6 +184,12 @@ function changesPrompt(
       '- `뷰포트`는 변경 기록 시점의 화면 폭(`window.innerWidth`)과 기본 구간(`mobile` <768 / `tablet` <1024 / `desktop`)입니다. 전역 스타일 대신 해당 구간 미디어 쿼리에 반영할지 판단하세요(768/1024는 기본값이며 프로젝트의 실제 브레이크포인트가 우선입니다).',
     );
   }
+  const hasPseudoState = changes.some((c) => c.pseudoState !== undefined);
+  if (hasPseudoState) {
+    lines.push(
+      '- `의사 상태`가 표기된 항목은 기본 스타일이 아니라 해당 의사 클래스 규칙(`:hover`·`:focus`·`:focus-visible`·`:active`)에 반영하세요.',
+    );
+  }
   const allUrls = [...changes.map((c) => c.pageUrl), ...contentChanges.map((c) => c.pageUrl)];
   const urls = new Set(allUrls);
   // 모두 같은 페이지면 머리에 1번만, 다르면 항목마다 적는다(FR-7).
@@ -182,13 +198,15 @@ function changesPrompt(
 
   // 순서는 내역 순서를 따르고 병합·중복 제거를 하지 않는다(FR-2·E-8).
   for (const [index, c] of changes.entries()) {
+    const heading = c.pseudoState ? `### ${index + 1}. \`${c.property}\` (${c.pseudoState})` : `### ${index + 1}. \`${c.property}\``;
     lines.push(
       '',
-      `### ${index + 1}. \`${c.property}\``,
+      heading,
       `- 위치: ${where(c.source)}`,
       ...componentLines(c.component, c.fallbackFrom),
       ...contextLines(c.props, c.instanceCount),
       `- 요소: ${inlineCode(c.selectorHint)}`,
+      ...(c.pseudoState ? [`- 의사 상태: ${inlineCode(c.pseudoState)}`] : []),
       `- 이전 값: ${beforeText(c)}`,
       `- 새 값: ${valueText(c)}`,
     );
@@ -238,6 +256,7 @@ function changesPrompt(
         changes.some((c) => c.props !== undefined),
         changes.some((c) => c.token !== undefined),
         hasStyleViewport,
+        hasPseudoState,
       ),
     );
   }

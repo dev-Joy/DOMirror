@@ -1,5 +1,5 @@
 # Spec: 의사 상태(:hover·:focus·:active) 스타일 조회·강제와 상태별 편집
-- Intent: [INT-024](intent.md) | Status: planned | 작성일: 2026-12-01
+- Intent: [INT-024](intent.md) | Status: done | 작성일: 2026-12-01
 - Intent updated_at: 2026-12-01T17:35:54+09:00
 
 ## 1. 개요

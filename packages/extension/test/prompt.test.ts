@@ -739,3 +739,29 @@ describe('buildPrompt — 뷰포트 표기 및 미디어 쿼리 안내 (INT-022)
     expect(text).not.toContain(VIEWPORT_CHECK);
   });
 });
+
+describe('buildPrompt — 의사 상태 표기 및 자가 점검 (INT-024 FR-8)', () => {
+  const PSEUDO_NOTE =
+    '- `의사 상태`가 표기된 항목은 기본 스타일이 아니라 해당 의사 클래스 규칙(`:hover`·`:focus`·`:focus-visible`·`:active`)에 반영하세요.';
+  const PSEUDO_CHECK =
+    '- [ ] `의사 상태`가 표기된 변경은 기본 규칙이 아닌 해당 의사 클래스 규칙(`:hover`·`:focus`·`:focus-visible`·`:active`)에 반영했다.';
+
+  it('pseudoState가 있으면 제목·의사 상태 줄·머리 안내·자가 점검 항목을 포함한다', () => {
+    const hover = change({ property: 'background-color', after: '#2563eb', pseudoState: ':hover' });
+    const text = buildPrompt(changes(hover));
+
+    expect(text).toContain('### 1. `background-color` (:hover)');
+    expect(text).toContain('- 의사 상태: `:hover`');
+    expect(count(text, PSEUDO_NOTE)).toBe(1);
+    expect(count(text, PSEUDO_CHECK)).toBe(1);
+    expect(text.indexOf(PSEUDO_CHECK)).toBeGreaterThan(text.indexOf('## 자가 점검'));
+    expect(text.indexOf(PSEUDO_CHECK)).toBeLessThan(text.indexOf('## 반영 확인'));
+  });
+
+  it('pseudoState가 없는 기존 항목만 있으면 의사 상태 안내·줄·자가 점검을 넣지 않는다', () => {
+    const text = buildPrompt(changes(change()));
+    expect(text).not.toContain('- 의사 상태:');
+    expect(text).not.toContain(PSEUDO_NOTE);
+    expect(text).not.toContain(PSEUDO_CHECK);
+  });
+});

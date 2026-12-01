@@ -5,12 +5,11 @@
 ## 요약
 | 상태 | planned | active | hold | done | cancel | **합계** |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| 건수 | 3 | 0 | 0 | 23 | 0 | **26** |
+| 건수 | 2 | 0 | 0 | 24 | 0 | **26** |
 
 ## Planned (미착수)
 | ID | 제목 | 우선순위 | 태스크 | 갱신 |
 | :--- | :--- | :--- | :--- | :--- |
-| [INT-024](planned/INT-024-pseudo-state-inspect-force/intent.md) | 의사 상태(:hover·:focus·:active) 스타일 조회·강제와 상태별 편집 | P2 | 0/1 | 2026-12-01 |
 | [INT-025](planned/INT-025-preview-toggle-export/intent.md) | 원본↔변경 미리보기 일괄 토글과 변경 내역 파일 내보내기 | P2 | 0/1 | 2026-12-01 |
 | [INT-026](planned/INT-026-change-status-handoff-wait/intent.md) | 변경·코멘트 처리 상태 3단계와 에이전트 핸드오프 대기 도구 | P2 | 0/1 | 2026-12-01 |
 
@@ -48,6 +47,7 @@
 | [INT-021](done/INT-021-multi-select-batch-apply/intent.md) | 다중 요소 선택과 같은 종류 요소 일괄 CSS 적용 | 2026-11-30 | P2 · 1/1 완료 |
 | [INT-022](done/INT-022-viewport-breakpoint-tag/intent.md) | 변경 내역의 뷰포트 폭·브레이크포인트 기록과 전달 | 2026-12-01 | `Breakpoint`·`Viewport` 선택 계약·서버 `ViewportSchema`·MCP 설명·`viewport.ts`·3지점 기록·스타일 구간별 중복 키(`|@<breakpoint>`)·저장 복원 정제·패널 배지/충돌 경고·프롬프트 미디어 쿼리 안내·`README.md` 반영(4/4, 커밋 `3590ed0`, `v0.1.79`). `typecheck`·`lint`·`test`(50파일 690건)·`build` Exit 0, 게이트 필수(하드) 2-pass `PASS` ([result.md](done/INT-022-viewport-breakpoint-tag/result.md)) |
 | [INT-023](done/INT-023-element-screenshot-mcp/intent.md) | 요소·코멘트 단위 스크린샷 캡처와 MCP 제공 | 2026-12-01 | `@domirror/shared` 스크린샷 계약, 서버 `ScreenshotStore`·`POST /screenshots`·MCP `get_screenshot` 및 `hasScreenshot?` 연동, 익스텐션 요소 캡처·크롭·비차단 전송(`manifest.json` 권한 무변경)·`README.md` 반영(6/6, 커밋 `dea1f53`, `v0.1.80`). `lint`·`typecheck`·`build`·`test`(53파일 719건) Exit 0, 게이트 필수(하드) 2-pass `PASS_WITH_NOTES` ([result.md](done/INT-023-element-screenshot-mcp/result.md)) |
+| [INT-024](done/INT-024-pseudo-state-inspect-force/intent.md) | 의사 상태(:hover·:focus·:active) 스타일 조회·강제와 상태별 편집 | 2026-12-01 | `@domirror/shared`·`@domirror/server` 선택 필드 `pseudoState` 계약 및 MCP 설명, 익스텐션 상태 머신 스캐너·`PseudoStateController` 복제 주입·`applier` 인라인 유예/복원·4종 토글 UI/라이프사이클·`README.md` 구현(7/7, `manifest.json`·`package.json` 무변경). `typecheck`·`oxlint` 0건·`build`·`vitest`(54파일 753건)·`ego-browser` v2.2.1 브라우저 실측 통과, 게이트 필수(하드) 2-pass `PASS` ([result.md](done/INT-024-pseudo-state-inspect-force/result.md)) |
 
 ## Cancelled (취소)
 | ID | 제목 | 취소 사유 | 취소일 |

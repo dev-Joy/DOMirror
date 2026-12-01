@@ -881,4 +881,49 @@ describe('domirror server (HTTP + MCP)', () => {
       await client.close();
     }
   });
+
+  it('pseudoState 선택 필드: :hover 전달·list_pending_changes 반환, 생략 하위 호환, 비허용값 400 (INT-024 AC-5)', async () => {
+    const withPseudo: StyleChangeInput = {
+      ...change,
+      id: 'chg-ps-hover',
+      property: 'background-color',
+      after: '#2563eb',
+      pseudoState: ':hover',
+    };
+    const legacy: StyleChangeInput = {
+      ...change,
+      id: 'chg-ps-legacy',
+      property: 'color',
+    };
+
+    const posted = await postChanges(JSON.stringify({ changes: [withPseudo, legacy] }), { Origin: EXTENSION_ORIGIN });
+    expect(posted.status).toBe(200);
+
+    const invalidCases = [
+      { ...change, id: 'chg-ps-visited', pseudoState: ':visited' },
+      { ...change, id: 'chg-ps-nocolon', pseudoState: 'hover' },
+    ];
+    for (const invalid of invalidCases) {
+      expect((await postChanges(JSON.stringify({ changes: [invalid] }), { Origin: EXTENSION_ORIGIN })).status).toBe(400);
+    }
+
+    const client = new Client({ name: 'domirror-test', version: '0.0.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}${MCP_PATH}`)));
+    try {
+      const listed = await client.callTool({ name: 'list_pending_changes', arguments: {} });
+      expect(listed.isError).not.toBe(true);
+      const pending = (listed.structuredContent as { changes: { id: string; pseudoState?: unknown }[] }).changes;
+      expect(pending.find((c) => c.id === 'chg-ps-hover')?.pseudoState).toBe(':hover');
+      expect(pending.find((c) => c.id === 'chg-ps-legacy')).not.toHaveProperty('pseudoState');
+      expect(pending.some((c) => c.id === 'chg-ps-visited' || c.id === 'chg-ps-nocolon')).toBe(false);
+
+      const marked = await client.callTool({
+        name: 'mark_changes_applied',
+        arguments: { ids: ['chg-ps-hover', 'chg-ps-legacy'] },
+      });
+      expect(marked.structuredContent).toEqual({ applied: ['chg-ps-hover', 'chg-ps-legacy'], notFound: [] });
+    } finally {
+      await client.close();
+    }
+  });
 });

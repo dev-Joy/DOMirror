@@ -276,5 +276,35 @@ describe('AppliedStyles: 전송 기록·반영 확인', () => {
     applied.forget('k');
     expect(applied.elementsFor('k')).toEqual([]);
   });
+
+  it('suspendElement / resumeElement: 의사 상태 활성 중 기본 인라인 !important를 일시 유예하고 해제 시 복원한다 (INT-024 E-4)', () => {
+    const el = new FakeElement({ color: 'black' });
+    const applied = new AppliedStyles();
+    applied.apply('k-color', el, 'color', 'red', 'black');
+    expect(el.decls.get('color')).toEqual({ value: 'red', priority: 'important' });
+
+    applied.suspendElement(el);
+    expect(el.decls.get('color')).toEqual({ value: 'black', priority: '' });
+
+    // 중복 호출은 멱등
+    applied.suspendElement(el);
+    expect(el.decls.get('color')).toEqual({ value: 'black', priority: '' });
+
+    applied.resumeElement(el);
+    expect(el.decls.get('color')).toEqual({ value: 'red', priority: 'important' });
+  });
+
+  it('유예 중 기본 항목을 revert하면 resumeElement 시 부활하지 않는다 (INT-024 E-4)', () => {
+    const el = new FakeElement();
+    const applied = new AppliedStyles();
+    applied.apply('k-color', el, 'color', 'red', 'black');
+    applied.suspendElement(el);
+    expect(el.decls.size).toBe(0);
+
+    applied.revert('k-color');
+    applied.resumeElement(el);
+    expect(el.decls.size).toBe(0);
+    expect(el.hasAttribute('style')).toBe(false);
+  });
 });
 

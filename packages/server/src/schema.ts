@@ -10,6 +10,7 @@ import type {
   PostCommentsRequest,
   PostContentChangesRequest,
   PostScreenshotsRequest,
+  PseudoState,
   ScreenComment,
   ScreenCommentInput,
   StyleChange,
@@ -19,7 +20,7 @@ import type {
   Viewport,
   WordDiffPart,
 } from '@domirror/shared';
-import { BRIDGE_OWNER_MAX } from '@domirror/shared';
+import { BRIDGE_OWNER_MAX, PSEUDO_STATES } from '@domirror/shared';
 import * as z from 'zod/v4';
 
 const PositiveInt = z.number().int().positive();
@@ -71,6 +72,9 @@ const ViewportSchema = z.object({
   breakpoint: z.enum(['mobile', 'tablet', 'desktop']),
 }) satisfies z.ZodType<Viewport>;
 
+/** 편집 대상 의사 상태 4종(INT-024). */
+export const PseudoStateSchema = z.enum(PSEUDO_STATES) satisfies z.ZodType<PseudoState>;
+
 const ChangeSourceSchema = z.object({
   file: z.string().min(1),
   line: PositiveInt,
@@ -96,6 +100,7 @@ export const StyleChangeInputSchema = z.object({
   styleProps: StyleWhitelistPropsSchema.optional(),
   token: StyleTokenSchema.optional(),
   viewport: ViewportSchema.optional(),
+  pseudoState: PseudoStateSchema.optional(),
 }) satisfies z.ZodType<StyleChangeInput>;
 
 export const StyleChangeSchema = StyleChangeInputSchema.extend({

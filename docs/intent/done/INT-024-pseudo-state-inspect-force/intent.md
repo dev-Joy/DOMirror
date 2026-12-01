@@ -1,7 +1,7 @@
 ---
 id: INT-024
 title: 의사 상태(:hover·:focus·:active) 스타일 조회·강제와 상태별 편집
-status: planned
+status: done
 priority: P2
 created: 2026-12-01
 updated: 2026-12-01
@@ -42,4 +42,16 @@ updated_at: 2026-12-01T17:35:54+09:00
 - [x] 상태 강제 방식은? ① CDP `CSS.forcePseudoState`(정확, `debugger` 권한·경고 배너 발생) ② 의사 클래스 규칙을 복제해 임시 클래스로 주입(권한 추가 없음, 크로스 오리진 스타일시트 등 일부 누락 가능) ③ 조회만 하고 강제는 하지 않음. 권장안: ② (권한·경고 없이 로컬 개발 대상 대부분 커버, 누락 시 패널 안내) → 답변: ② 의사 클래스 규칙을 임시 클래스로 복제 주입(manifest 권한 추가 없음, 누락 규칙은 패널 안내) (2026-12-01)
 
 ## 작업 (Tasks)
-- [ ] T-01 [P2] (착수 시 분해 예정)
+- [x] T-01 [P2] @domirror/shared 의사 상태 타입·상수 추가 (Step 1) (2026-12-01)
+- [x] T-02 [P2] @domirror/server Zod 스키마 및 MCP 도구 설명·통합 테스트 확장 (Step 2) (2026-12-01)
+- [x] T-03 [P2] css-read.ts 의사 클래스 선택자 매칭·규칙 수집·크로스 오리진 누락 카운트 (Step 3) (2026-12-01)
+- [x] T-04 [P2] pseudo-state.ts 강제 주입 컨트롤러 및 applier.ts 인라인 충돌 유예/복원 (Step 4) (2026-12-01)
+- [x] T-05 [P2] change-log·edit-tracker·verify·prompt 전파 및 단위 테스트 (Step 5) (2026-12-01)
+- [x] T-06 [P2] panel.ts·content.ts UI 및 라이프사이클 통합 (Step 6) (2026-12-01)
+- [x] T-07 [P2] README.md 갱신 및 Tier 3 전체·브라우저 검증 (Step 7) (2026-12-01)
+
+## 결과
+- 완료일: 2026-12-01
+- `@domirror/shared`·`@domirror/server` 선택 필드 `pseudoState` 계약 및 MCP 설명 확장, `@domirror/extension` 상태 머신 스캐너·`PseudoStateController` 복제 주입·`applier` 인라인 유예/복원·4종 토글 UI/라이프사이클·`README.md`를 구현했다(`manifest.json`·`package.json` 무변경).
+- Tier 3 전수 검증(`typecheck`·`oxlint` 0건·`build`·`vitest` 54파일 753건·`ego-browser` v2.2.1 브라우저 실측) Exit 0 및 정합성 게이트 `필수(하드)` 2-pass `PASS`를 통과했다.
+- 상세: [result.md](result.md)
