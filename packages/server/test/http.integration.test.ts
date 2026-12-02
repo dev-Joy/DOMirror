@@ -1125,4 +1125,86 @@ describe('domirror server (HTTP + MCP)', () => {
       await client.close();
     }
   });
+
+  it('source.origin·externalPackage·cssContext·before 레이어 메타 왕복 및 비정상 값 400 (AC-1·FR-4)', async () => {
+    const extChange: StyleChangeInput = {
+      ...change,
+      id: 'chg-ext-layer-1',
+      source: {
+        file: 'src/App.tsx',
+        line: 20,
+        column: 3,
+        inherited: true,
+        origin: 'node_modules',
+        externalPackage: '@mui/material',
+      },
+      before: {
+        authored: '#1976d2',
+        computed: 'rgb(25, 118, 210)',
+        layer: 'mui',
+        unlayered: false,
+        important: true,
+      },
+      after: '#2563eb',
+      cssContext: {
+        documentLayers: ['theme', 'base', 'mui'],
+        winningLayer: 'mui',
+        winningUnlayered: false,
+        winningImportant: true,
+      },
+    };
+
+    expect(
+      (await postChanges(JSON.stringify({ changes: [extChange] }), { Origin: EXTENSION_ORIGIN })).status,
+    ).toBe(200);
+
+    // 비정상 origin 및 비정상 cssContext → 400
+    expect(
+      (
+        await postChanges(
+          JSON.stringify({
+            changes: [{ ...extChange, id: 'chg-bad-origin', source: { ...extChange.source, origin: 'vendor' } }],
+          }),
+          { Origin: EXTENSION_ORIGIN },
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await postChanges(
+          JSON.stringify({
+            changes: [
+              {
+                ...extChange,
+                id: 'chg-bad-layer',
+                cssContext: { documentLayers: [''], winningLayer: null, winningUnlayered: true },
+              },
+            ],
+          }),
+          { Origin: EXTENSION_ORIGIN },
+        )
+      ).status,
+    ).toBe(400);
+
+    const client = new Client({ name: 'domirror-test', version: '0.0.0' });
+    await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${port}${MCP_PATH}`)));
+    try {
+      const listed = await client.callTool({ name: 'list_pending_changes', arguments: {} });
+      expect(listed.isError).not.toBe(true);
+      const found = (
+        listed.structuredContent as {
+          changes: Array<StyleChangeInput & { warning?: { code: string; reason: string; message: string } }>;
+        }
+      ).changes.find((c) => c.id === 'chg-ext-layer-1');
+      expect(found?.source.origin).toBe('node_modules');
+      expect(found?.source.externalPackage).toBe('@mui/material');
+      expect(found?.before).toEqual(extChange.before);
+      expect(found?.cssContext).toEqual(extChange.cssContext);
+      expect(found?.warning?.reason).toBe('node_modules');
+
+      await client.callTool({ name: 'mark_changes_applied', arguments: { ids: ['chg-ext-layer-1'] } });
+    } finally {
+      await client.close();
+    }
+  });
 });

@@ -1,17 +1,14 @@
 // 편집 전 값(before) 읽기(S-16): 인라인 → 매칭 CSSStyleRule → getComputedStyle.
 // `authored`는 작성 원문(없으면 null), `computed`는 resolved value다.
-// 캐스케이드는 근사치다: !important → 인라인 → 명시도 → 문서 순서만 비교하고 @layer 순서·중첩 규칙·Shadow DOM 시트는 보지 않는다.
+// CSS Cascade Level 5의 !important → 인라인 → @layer(중첩·익명·unlayered 포함) → 명시도 → 문서 순서를 반영한다(중첩 CSS 선택자 규칙은 근사).
 
-import { PSEUDO_STATES, type PseudoState } from '@domirror/shared';
+import { PSEUDO_STATES, type BeforeValue, type CssLayerContext, type PseudoState } from '@domirror/shared';
+
+export type { BeforeValue };
 
 export const PSEUDO_TARGET_ATTR = 'data-domirror-pseudo-target';
 export const PSEUDO_MIRROR_ATTR = 'data-domirror-pseudo-mirror';
 export const PSEUDO_EDIT_ATTR = 'data-domirror-pseudo-edit';
-
-export interface BeforeValue {
-  authored: string | null;
-  computed: string;
-}
 
 /** [id, class·속성·의사 클래스, 타입·의사 요소] */
 export type Specificity = readonly [number, number, number];
@@ -24,6 +21,12 @@ export interface Declaration {
   specificity: Specificity;
   /** 문서 순서. 클수록 나중. */
   order: number;
+  /** 속한 @layer의 정규화 이름(익명이면 '(anonymous)', unlayered면 null/undefined). */
+  layerName?: string | null;
+  /** 후위 순회로 부여된 @layer 우선순위(0부터 오름차순). unlayered면 undefined. */
+  layerRank?: number;
+  /** @layer 바깥 선언이면 true. 생략 시 layerRank === undefined로 판정. */
+  unlayered?: boolean;
 }
 
 const LEGACY_PSEUDO_ELEMENTS = new Set(['before', 'after', 'first-line', 'first-letter']);
@@ -158,17 +161,164 @@ export function specificity(selector: string): Specificity {
 function outranks(x: Declaration, y: Declaration): boolean {
   if (x.important !== y.important) return x.important;
   if (x.inline !== y.inline) return x.inline;
+  const xUnlayered = x.unlayered ?? x.layerRank === undefined;
+  const yUnlayered = y.unlayered ?? y.layerRank === undefined;
+  if (xUnlayered !== yUnlayered) {
+    // Normal: unlayered > layered. !important: layered > unlayered (CSS Cascade Level 5).
+    return x.important ? !xUnlayered : xUnlayered;
+  }
+  if (!xUnlayered && !yUnlayered && x.layerRank !== y.layerRank) {
+    const xRank = x.layerRank ?? -1;
+    const yRank = y.layerRank ?? -1;
+    // Normal: higher layerRank wins. !important: lower layerRank wins (reversed).
+    return x.important ? xRank < yRank : xRank > yRank;
+  }
   return (compareSpecificity(x.specificity, y.specificity) || x.order - y.order) > 0;
 }
 
-/** 캐스케이드 승자의 값. 선언이 없으면 null. */
-export function pickAuthored(declarations: readonly Declaration[]): string | null {
+/** 캐스케이드 승자 선언. 선언이 없으면 null. */
+export function pickWinningDeclaration(declarations: readonly Declaration[]): Declaration | null {
   let winner: Declaration | null = null;
   for (const d of declarations) {
     if (!d.value) continue;
     if (!winner || outranks(d, winner)) winner = d;
   }
-  return winner ? winner.value : null;
+  return winner;
+}
+
+/** 캐스케이드 승자의 값. 선언이 없으면 null. */
+export function pickAuthored(declarations: readonly Declaration[]): string | null {
+  return pickWinningDeclaration(declarations)?.value ?? null;
+}
+
+interface LayerNode {
+  displayName: string;
+  anonymous: boolean;
+  children: Map<string, LayerNode>;
+  orderedChildren: LayerNode[];
+  rank: number;
+}
+
+interface LayerRegistry {
+  root: LayerNode;
+  anonCounter: number;
+}
+
+function createLayerRegistry(): LayerRegistry {
+  return {
+    root: { displayName: '', anonymous: false, children: new Map(), orderedChildren: [], rank: -1 },
+    anonCounter: 0,
+  };
+}
+
+function registerNamedLayer(parent: LayerNode, rawName: string): LayerNode {
+  const segments = rawName
+    .split('.')
+    .map((s) => s.trim())
+    .filter((s) => s !== '');
+  let current = parent;
+  for (const seg of segments) {
+    let child = current.children.get(seg);
+    if (!child) {
+      const displayName = current.displayName ? `${current.displayName}.${seg}` : seg;
+      child = { displayName, anonymous: false, children: new Map(), orderedChildren: [], rank: -1 };
+      current.children.set(seg, child);
+      current.orderedChildren.push(child);
+    }
+    current = child;
+  }
+  return current;
+}
+
+function registerAnonymousLayer(registry: LayerRegistry, parent: LayerNode): LayerNode {
+  const key = `__anon_${registry.anonCounter++}`;
+  const displayName = parent.displayName ? `${parent.displayName}.(anonymous)` : '(anonymous)';
+  const node: LayerNode = { displayName, anonymous: true, children: new Map(), orderedChildren: [], rank: -1 };
+  parent.children.set(key, node);
+  parent.orderedChildren.push(node);
+  return node;
+}
+
+function assignLayerRanks(registry: LayerRegistry): void {
+  let rank = 0;
+  const walk = (node: LayerNode): void => {
+    for (const child of node.orderedChildren) {
+      walk(child);
+    }
+    if (node !== registry.root) {
+      node.rank = rank++;
+    }
+  };
+  walk(registry.root);
+}
+
+function extractDocumentLayers(registry: LayerRegistry): string[] {
+  return registry.root.orderedChildren.filter((c) => !c.anonymous).map((c) => c.displayName);
+}
+
+interface LayerStatementRuleLike {
+  readonly nameList: ArrayLike<string>;
+}
+
+interface LayerBlockRuleLike {
+  readonly name: string;
+  readonly cssRules: CSSRuleList;
+}
+
+function isLayerStatementRule(rule: unknown): rule is LayerStatementRuleLike {
+  if (typeof CSSLayerStatementRule !== 'undefined' && rule instanceof CSSLayerStatementRule) return true;
+  return (
+    typeof rule === 'object' &&
+    rule !== null &&
+    'nameList' in rule &&
+    !('cssRules' in rule) &&
+    typeof (rule as { nameList?: unknown }).nameList === 'object' &&
+    (rule as { nameList?: unknown }).nameList !== null
+  );
+}
+
+function isLayerBlockRule(rule: unknown): rule is LayerBlockRuleLike {
+  if (typeof CSSLayerBlockRule !== 'undefined' && rule instanceof CSSLayerBlockRule) return true;
+  return (
+    typeof rule === 'object' &&
+    rule !== null &&
+    'name' in rule &&
+    'cssRules' in rule &&
+    typeof (rule as { name?: unknown }).name === 'string' &&
+    !('selectorText' in rule) &&
+    !('media' in rule) &&
+    !('conditionText' in rule)
+  );
+}
+
+function isStyleRuleLike(rule: unknown): rule is CSSStyleRule {
+  if (typeof CSSStyleRule !== 'undefined' && rule instanceof CSSStyleRule) return true;
+  return (
+    typeof rule === 'object' &&
+    rule !== null &&
+    typeof (rule as { selectorText?: unknown }).selectorText === 'string' &&
+    typeof (rule as { style?: unknown }).style === 'object' &&
+    (rule as { style?: unknown }).style !== null
+  );
+}
+
+function resolveImportLayerNode(registry: LayerRegistry, parent: LayerNode, rule: CSSImportRule): LayerNode {
+  const layerName = (rule as unknown as { layerName?: unknown }).layerName;
+  if (typeof layerName !== 'string') return parent;
+  return layerName.trim() === '' ? registerAnonymousLayer(registry, parent) : registerNamedLayer(parent, layerName);
+}
+
+function applyLayerMetadata(entries: Array<{ decl: Declaration; node: LayerNode | null }>): void {
+  for (const { decl, node } of entries) {
+    if (node) {
+      decl.layerName = node.displayName;
+      decl.layerRank = node.rank;
+      decl.unlayered = false;
+    } else {
+      decl.layerName = null;
+      decl.unlayered = true;
+    }
+  }
 }
 
 /** 선택자 목록 중 `el`과 일치하는 것의 최대 명시도. 일치 없음이면 null. */
@@ -352,6 +502,8 @@ export interface PseudoStyleSnapshot {
   authored: Map<string, string>;
   rules: MatchedPseudoRule[];
   inaccessibleSheets: number;
+  documentLayers?: string[];
+  winners?: Map<string, Declaration>;
 }
 
 function collectStyleSheets(el: Element): CSSStyleSheet[] {
@@ -378,13 +530,28 @@ export function readPseudoStyles(
   const byProp = new Map<string, Declaration[]>(properties.map((p) => [p, []]));
   const targets = [...byProp.keys()];
   const matchedRules: MatchedPseudoRule[] = [];
+  const registry = createLayerRegistry();
+  const pendingDecls: Array<{ decl: Declaration; node: LayerNode | null }> = [];
   let inaccessibleSheets = 0;
   let order = 0;
 
-  const visit = (rules: CSSRuleList | null): void => {
+  const visit = (rules: CSSRuleList | null, currentLayer: LayerNode): void => {
     if (!rules) return;
     for (const rule of rules) {
-      if (rule instanceof CSSStyleRule) {
+      if (isLayerStatementRule(rule)) {
+        for (let i = 0; i < rule.nameList.length; i++) {
+          const name = rule.nameList[i];
+          if (typeof name === 'string' && name.trim() !== '') {
+            registerNamedLayer(currentLayer, name);
+          }
+        }
+      } else if (isLayerBlockRule(rule)) {
+        const nextLayer =
+          rule.name.trim() === ''
+            ? registerAnonymousLayer(registry, currentLayer)
+            : registerNamedLayer(currentLayer, rule.name);
+        visit(readRules(rule), nextLayer);
+      } else if (isStyleRuleLike(rule)) {
         let bestSpec: Specificity | null = null;
         for (const part of splitSelectorList(rule.selectorText)) {
           const stripped = stripPseudoSelector(part, pseudoState);
@@ -418,29 +585,33 @@ export function readPseudoStyles(
         const currentOrder = order++;
         matchedRules.push({ declarations, specificity: bestSpec, order: currentOrder });
 
+        const layerNode = currentLayer === registry.root ? null : currentLayer;
         for (const property of targets) {
           const value = rule.style.getPropertyValue(property).trim();
           if (!value) continue;
-          byProp.get(property)!.push({
+          const decl: Declaration = {
             value,
             important: rule.style.getPropertyPriority(property) === 'important',
             inline: false,
             specificity: bestSpec,
             order: currentOrder,
-          });
+          };
+          byProp.get(property)!.push(decl);
+          pendingDecls.push({ decl, node: layerNode });
         }
-      } else if (rule instanceof CSSMediaRule) {
-        if (mediaMatches(rule.media)) visit(readRules(rule));
-      } else if (rule instanceof CSSSupportsRule) {
-        if (CSS.supports(rule.conditionText)) visit(readRules(rule));
-      } else if (rule instanceof CSSImportRule) {
+      } else if (typeof CSSMediaRule !== 'undefined' && rule instanceof CSSMediaRule) {
+        if (mediaMatches(rule.media)) visit(readRules(rule), currentLayer);
+      } else if (typeof CSSSupportsRule !== 'undefined' && rule instanceof CSSSupportsRule) {
+        if (CSS.supports(rule.conditionText)) visit(readRules(rule), currentLayer);
+      } else if (typeof CSSImportRule !== 'undefined' && rule instanceof CSSImportRule) {
         if (rule.styleSheet && mediaMatches(rule.media)) {
+          const nextLayer = resolveImportLayerNode(registry, currentLayer, rule);
           const imported = readRules(rule.styleSheet);
           if (imported === null) inaccessibleSheets += 1;
-          else visit(imported);
+          else visit(imported, nextLayer);
         }
-      } else if (rule instanceof CSSGroupingRule) {
-        visit(readRules(rule));
+      } else if (typeof CSSGroupingRule !== 'undefined' && rule instanceof CSSGroupingRule) {
+        visit(readRules(rule), currentLayer);
       }
     }
   };
@@ -452,31 +623,57 @@ export function readPseudoStyles(
       inaccessibleSheets += 1;
       continue;
     }
-    visit(cssRules);
+    visit(cssRules, registry.root);
   }
+
+  assignLayerRanks(registry);
+  applyLayerMetadata(pendingDecls);
+  const documentLayers = extractDocumentLayers(registry);
 
   matchedRules.sort((a, b) => compareSpecificity(a.specificity, b.specificity) || a.order - b.order);
 
   const authored = new Map<string, string>();
+  const winners = new Map<string, Declaration>();
   for (const [property, declarations] of byProp) {
-    const picked = pickAuthored(declarations);
-    if (picked !== null) authored.set(property, picked);
+    const winner = pickWinningDeclaration(declarations);
+    if (winner !== null) {
+      authored.set(property, winner.value);
+      winners.set(property, winner);
+    }
   }
 
-  return { authored, rules: matchedRules, inaccessibleSheets };
+  return { authored, rules: matchedRules, inaccessibleSheets, documentLayers, winners };
 }
 
-/** 문서의 스타일시트를 1회 순회해 `el`과 일치하고 요청 속성을 선언한 규칙을 속성별·문서 순서로 모은다(INT-018 FR-5·NFR-2). */
-function collectRulesForProperties(el: Element, properties: readonly string[]): Map<string, Declaration[]> {
+/** 문서의 스타일시트를 1회 순회해 `el`과 일치하고 요청 속성을 선언한 규칙 및 @layer 순서를 수집한다(INT-018 FR-5·NFR-2). */
+function collectRulesForPropertiesWithLayers(
+  el: Element,
+  properties: readonly string[],
+): { byProp: Map<string, Declaration[]>; documentLayers: string[] } {
   const byProp = new Map<string, Declaration[]>(properties.map((p) => [p, []]));
-  if (byProp.size === 0) return byProp;
+  const registry = createLayerRegistry();
+  if (byProp.size === 0) return { byProp, documentLayers: [] };
   const targets = [...byProp.keys()];
+  const pendingDecls: Array<{ decl: Declaration; node: LayerNode | null }> = [];
   let order = 0;
 
-  const visit = (rules: CSSRuleList | null): void => {
+  const visit = (rules: CSSRuleList | null, currentLayer: LayerNode): void => {
     if (!rules) return;
     for (const rule of rules) {
-      if (rule instanceof CSSStyleRule) {
+      if (isLayerStatementRule(rule)) {
+        for (let i = 0; i < rule.nameList.length; i++) {
+          const name = rule.nameList[i];
+          if (typeof name === 'string' && name.trim() !== '') {
+            registerNamedLayer(currentLayer, name);
+          }
+        }
+      } else if (isLayerBlockRule(rule)) {
+        const nextLayer =
+          rule.name.trim() === ''
+            ? registerAnonymousLayer(registry, currentLayer)
+            : registerNamedLayer(currentLayer, rule.name);
+        visit(readRules(rule), nextLayer);
+      } else if (isStyleRuleLike(rule)) {
         const matched: { property: string; value: string; important: boolean }[] = [];
         for (const property of targets) {
           const value = rule.style.getPropertyValue(property).trim();
@@ -491,39 +688,46 @@ function collectRulesForProperties(el: Element, properties: readonly string[]): 
         const s = matchedSpecificity(el, rule.selectorText);
         if (!s) continue;
         const currentOrder = order++;
+        const layerNode = currentLayer === registry.root ? null : currentLayer;
         for (const item of matched) {
-          byProp.get(item.property)!.push({
+          const decl: Declaration = {
             value: item.value,
             important: item.important,
             inline: false,
             specificity: s,
             order: currentOrder,
-          });
+          };
+          byProp.get(item.property)!.push(decl);
+          pendingDecls.push({ decl, node: layerNode });
         }
-      } else if (rule instanceof CSSMediaRule) {
-        if (mediaMatches(rule.media)) visit(readRules(rule));
-      } else if (rule instanceof CSSSupportsRule) {
-        if (CSS.supports(rule.conditionText)) visit(readRules(rule));
-      } else if (rule instanceof CSSImportRule) {
-        if (rule.styleSheet && mediaMatches(rule.media)) visit(readRules(rule.styleSheet));
-      } else if (rule instanceof CSSGroupingRule) {
-        // @layer 블록 등. 레이어 순서는 반영하지 않는다(근사).
-        visit(readRules(rule));
+      } else if (typeof CSSMediaRule !== 'undefined' && rule instanceof CSSMediaRule) {
+        if (mediaMatches(rule.media)) visit(readRules(rule), currentLayer);
+      } else if (typeof CSSSupportsRule !== 'undefined' && rule instanceof CSSSupportsRule) {
+        if (CSS.supports(rule.conditionText)) visit(readRules(rule), currentLayer);
+      } else if (typeof CSSImportRule !== 'undefined' && rule instanceof CSSImportRule) {
+        if (rule.styleSheet && mediaMatches(rule.media)) {
+          const nextLayer = resolveImportLayerNode(registry, currentLayer, rule);
+          visit(readRules(rule.styleSheet), nextLayer);
+        }
+      } else if (typeof CSSGroupingRule !== 'undefined' && rule instanceof CSSGroupingRule) {
+        visit(readRules(rule), currentLayer);
       }
     }
   };
 
-  const sheets = [...document.styleSheets, ...document.adoptedStyleSheets];
-  for (const sheet of sheets) {
+  for (const sheet of collectStyleSheets(el)) {
     if (sheet.disabled || !mediaMatches(sheet.media) || isDomirrorPseudoSheet(sheet)) continue;
-    visit(readRules(sheet));
+    visit(readRules(sheet), registry.root);
   }
-  return byProp;
+
+  assignLayerRanks(registry);
+  applyLayerMetadata(pendingDecls);
+  return { byProp, documentLayers: extractDocumentLayers(registry) };
 }
 
 /** 여러 속성의 작성 원문(authored)을 스타일시트 1회 순회로 일괄 조회한다(INT-018 FR-5·NFR-2). */
 export function readAuthoredMap(el: Element, properties: readonly string[]): Record<string, string | null> {
-  const byProp = collectRulesForProperties(el, properties);
+  const { byProp } = collectRulesForPropertiesWithLayers(el, properties);
   const inlineStyled = el instanceof HTMLElement || el instanceof SVGElement ? el.style : null;
   const result: Record<string, string | null> = {};
   for (const [property, declarations] of byProp) {
@@ -536,6 +740,8 @@ export function readAuthoredMap(el: Element, properties: readonly string[]): Rec
           inline: true,
           specificity: ZERO,
           order: Number.MAX_SAFE_INTEGER,
+          layerName: null,
+          unlayered: true,
         });
       }
     }
@@ -544,10 +750,60 @@ export function readAuthoredMap(el: Element, properties: readonly string[]): Rec
   return result;
 }
 
+/** 편집 전 값과 문서 `@layer` 컨텍스트를 함께 읽는다. */
+export function readBeforeWithContext(
+  el: Element,
+  property: string,
+): { before: BeforeValue; cssContext?: CssLayerContext } {
+  const { byProp, documentLayers } = collectRulesForPropertiesWithLayers(el, [property]);
+  const declarations = byProp.get(property) ?? [];
+  const inlineStyled = el instanceof HTMLElement || el instanceof SVGElement ? el.style : null;
+  if (inlineStyled) {
+    const value = inlineStyled.getPropertyValue(property).trim();
+    if (value) {
+      declarations.push({
+        value,
+        important: inlineStyled.getPropertyPriority(property) === 'important',
+        inline: true,
+        specificity: ZERO,
+        order: Number.MAX_SAFE_INTEGER,
+        layerName: null,
+        unlayered: true,
+      });
+    }
+  }
+  const winner = pickWinningDeclaration(declarations);
+  const computed = getComputedStyle(el).getPropertyValue(property).trim();
+
+  const winnerUnlayered = winner ? (winner.unlayered ?? winner.layerRank === undefined) : false;
+  const winnerLayer = winner && !winnerUnlayered ? (winner.layerName ?? null) : null;
+
+  const before: BeforeValue = {
+    authored: winner ? winner.value : null,
+    computed,
+    ...(winner
+      ? {
+          layer: winnerLayer,
+          unlayered: winnerUnlayered,
+          ...(winner.important ? { important: true } : {}),
+        }
+      : {}),
+  };
+
+  const hasLayerInfo = documentLayers.length > 0 || (winner !== null && !winnerUnlayered);
+  const cssContext: CssLayerContext | undefined = hasLayerInfo
+    ? {
+        documentLayers,
+        winningLayer: winnerLayer,
+        winningUnlayered: winnerUnlayered,
+        ...(winner?.important ? { winningImportant: true } : {}),
+      }
+    : undefined;
+
+  return cssContext !== undefined ? { before, cssContext } : { before };
+}
+
 /** 편집 전 값. 인라인 → 매칭 CSSStyleRule → getComputedStyle 순(S-16). */
 export function readBefore(el: Element, property: string): BeforeValue {
-  return {
-    authored: readAuthoredMap(el, [property])[property] ?? null,
-    computed: getComputedStyle(el).getPropertyValue(property).trim(),
-  };
+  return readBeforeWithContext(el, property).before;
 }

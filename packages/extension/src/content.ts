@@ -8,6 +8,7 @@ import {
   type ContentToWorkerCommentsMessage,
   type ContentToWorkerMessage,
   type ContentToWorkerStatusMessage,
+  type CssLayerContext,
   type PseudoState,
   type ScreenCommentInput,
   type SendChangesResult,
@@ -53,7 +54,12 @@ import {
   type CommentListItem,
   type CommentPins,
 } from './comment-ui.js';
-import { readAuthoredMap, readBefore, readPseudoStyles } from './css-read.js';
+import {
+  readAuthoredMap,
+  readBeforeWithContext,
+  readPseudoStyles,
+  type PseudoStyleSnapshot,
+} from './css-read.js';
 import { collectTokenNames, parseTokenRef, resolveTokens, TOKEN_VALUE_MAX } from './css-tokens.js';
 import { EditTracker } from './edit-tracker.js';
 import {
@@ -779,6 +785,7 @@ class EditSession {
   readonly #pseudo = new PseudoStateController();
   /** 현재 활성 의사 상태의 속성별 작성값 맵(INT-024 FR-5). */
   #pseudoAuthored: Map<string, string> | null = null;
+  #pseudoSnapshot: PseudoStyleSnapshot | null = null;
   /** 적용 이력·전송 중 잠금과 내역 조정(FR-6~9). */
   readonly #tracker = new EditTracker({
     setEdit: (el, state, prop, value) => this.#pseudo.setEdit(el as unknown as Element, state, prop, value),
@@ -1220,6 +1227,7 @@ class EditSession {
     );
     this.#pseudo.activate(el, state, snapshot);
     this.#pseudoAuthored = snapshot.authored;
+    this.#pseudoSnapshot = snapshot;
     this.#renderSelection();
     this.#renderEditor();
   }
@@ -1229,10 +1237,12 @@ class EditSession {
     const active = this.#pseudo.getActive();
     if (!active) {
       this.#pseudoAuthored = null;
+      this.#pseudoSnapshot = null;
       return false;
     }
     this.#pseudo.deactivate();
     this.#pseudoAuthored = null;
+    this.#pseudoSnapshot = null;
     if (isStyled(active.element)) this.#tracker.resumeBaseInline(active.element);
     return true;
   }
@@ -1272,10 +1282,23 @@ class EditSession {
   } {
     const located = locate(el);
     const component = this.#runtimeInfo(el);
+    const activeRuntime = this.#runtimeEl === el ? this.#runtime : null;
     // 플러그인 위치가 없으면 이미 받은 런타임 위치로 채운다(대기 없음, INT-013 FR-5). 결과 미도착이면 null(현행).
-    const runtime = located === null && this.#runtimeEl === el ? this.#runtime : null;
-    const rawSource = located
-      ? { ...located.location, inherited: located.inherited, protected: located.protected }
+    const runtime = located === null ? activeRuntime : null;
+    const rawSource: StyleChangeInput['source'] | null = located
+      ? {
+          ...located.location,
+          inherited: located.inherited,
+          protected: located.protected,
+          ...(located.inherited && activeRuntime?.origin === 'node_modules'
+            ? {
+                origin: activeRuntime.origin,
+                ...(activeRuntime.externalPackage !== undefined
+                  ? { externalPackage: activeRuntime.externalPackage }
+                  : {}),
+              }
+            : {}),
+        }
       : runtimeChangeSource(runtime);
     const source = rawSource ? { ...rawSource, file: toProjectPath(rawSource.file, this.#root) } : null;
     const fallbackFrom = component && runtime?.fallbackFrom ? runtime.fallbackFrom : undefined;
@@ -1440,6 +1463,7 @@ class EditSession {
     this.#previewSuspended = false;
     this.#pseudo.dispose();
     this.#pseudoAuthored = null;
+    this.#pseudoSnapshot = null;
     this.#contentTracker.restoreAll();
     this.#tracker.restoreAll();
   }
@@ -1494,13 +1518,39 @@ class EditSession {
       const suspendedRemove = property === 'display' && this.#contentTracker.suspendRemove(target as ContentElement);
       let change: LocalChange;
       try {
-        const before =
-          pseudoState !== undefined
-            ? {
-                authored: this.#pseudoAuthored?.get(property) ?? readAuthoredMap(target, [property])[property] ?? null,
-                computed: getComputedStyle(target).getPropertyValue(property).trim(),
-              }
-            : readBefore(target, property);
+        let before: LocalChange['before'];
+        let cssContext: CssLayerContext | undefined;
+        if (pseudoState !== undefined) {
+          const pseudoWinner = this.#pseudoSnapshot?.winners?.get(property);
+          if (pseudoWinner) {
+            const docLayers = this.#pseudoSnapshot?.documentLayers ?? [];
+            const winnerUnlayered = pseudoWinner.unlayered ?? pseudoWinner.layerRank === undefined;
+            const winnerLayer = !winnerUnlayered ? (pseudoWinner.layerName ?? null) : null;
+            before = {
+              authored: pseudoWinner.value,
+              computed: getComputedStyle(target).getPropertyValue(property).trim(),
+              layer: winnerLayer,
+              unlayered: winnerUnlayered,
+              ...(pseudoWinner.important ? { important: true } : {}),
+            };
+            if (docLayers.length > 0 || !winnerUnlayered) {
+              cssContext = {
+                documentLayers: [...docLayers],
+                winningLayer: winnerLayer,
+                winningUnlayered: winnerUnlayered,
+                ...(pseudoWinner.important ? { winningImportant: true } : {}),
+              };
+            }
+          } else {
+            const base = readBeforeWithContext(target, property);
+            before = base.before;
+            cssContext = base.cssContext;
+          }
+        } else {
+          const base = readBeforeWithContext(target, property);
+          before = base.before;
+          cssContext = base.cssContext;
+        }
         change = {
           id: newId(),
           source,
@@ -1511,6 +1561,7 @@ class EditSession {
           ...(styleProps ? { styleProps } : {}),
           ...(token ? { token } : {}),
           ...(pseudoState !== undefined ? { pseudoState } : {}),
+          ...(cssContext !== undefined ? { cssContext } : {}),
           selectorHint: selectorHint(target),
           property,
           // 적용 전에 읽는다(이 요소의 원래 값 판정에도 쓴다). 같은 key의 연속 편집이면 recordChange가 최초 값을 유지한다.

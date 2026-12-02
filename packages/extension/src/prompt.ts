@@ -90,6 +90,9 @@ const VIEWPORT_CHECK_ITEM =
 /** 의사 상태가 표기된 스타일 변경이 1건 이상일 때만 자가 점검에 붙이는 항목(INT-024 FR-8). */
 const PSEUDO_STATE_CHECK_ITEM =
   '- [ ] `의사 상태`가 표기된 변경은 기본 규칙이 아닌 해당 의사 클래스 규칙(`:hover`·`:focus`·`:focus-visible`·`:active`)에 반영했다.';
+/** 외부 라이브러리(node_modules) 출처 변경이 1건 이상일 때만 자가 점검에 붙이는 항목. */
+const EXTERNAL_OVERRIDE_CHECK_ITEM =
+  '- [ ] 외부 라이브러리(`node_modules`) 출처 변경은 `node_modules` 원본을 수정하지 않고 프로젝트 내부 CSS override(`@layer` 최후순위 또는 엔트리 마지막 import)로 반영했다.';
 
 /** 새 값: 값 삭제(빈 문자열)는 `(빈 값)`으로, 토큰 변경은 토큰 이름·해석값을 함께 표기한다(E-3·INT-018 FR-9). */
 function valueText(c: Pick<LocalChange, 'after' | 'token'>): string {
@@ -114,6 +117,7 @@ function changesFooter(
   tokenCheck = false,
   viewportCheck = false,
   pseudoStateCheck = false,
+  externalOriginCheck = false,
 ): string[] {
   return [
     '',
@@ -125,6 +129,7 @@ function changesFooter(
     ...(tokenCheck ? [TOKEN_CHECK_ITEM] : []),
     ...(viewportCheck ? [VIEWPORT_CHECK_ITEM] : []),
     ...(pseudoStateCheck ? [PSEUDO_STATE_CHECK_ITEM] : []),
+    ...(externalOriginCheck ? [EXTERNAL_OVERRIDE_CHECK_ITEM] : []),
     '',
     '## 반영 확인',
     '- 브라우저 확인 도구가 있으면(예: chrome-devtools-mcp): 이 익스텐션이 설치되지 않은 별도 브라우저에서 위에 적힌 페이지 URL을 새로 열고, 각 항목 요소의 계산값을 `after`와 비교해 어긋난 항목을 보고해 주세요.',
@@ -190,6 +195,18 @@ function changesPrompt(
       '- `의사 상태`가 표기된 항목은 기본 스타일이 아니라 해당 의사 클래스 규칙(`:hover`·`:focus`·`:focus-visible`·`:active`)에 반영하세요.',
     );
   }
+  const hasExternalOrigin = allSources.some((s) => s?.origin === 'node_modules');
+  if (hasExternalOrigin) {
+    lines.push(
+      '- `외부 라이브러리(node_modules)` 출처 항목은 `node_modules` 원본을 수정하지 말고 프로젝트 내부 CSS override로 반영하세요.',
+    );
+  }
+  const hasCssContext = changes.some((c) => c.cssContext !== undefined);
+  if (hasCssContext) {
+    lines.push(
+      '- `CSS @layer`가 표기된 항목은 문서 레이어 순서를 고려해 기존 `@layer` 최후순위(`domirror-override`) 또는 unlayered 승리 시 엔트리 마지막 unlayered override 파일에 배치하세요.',
+    );
+  }
   const allUrls = [...changes.map((c) => c.pageUrl), ...contentChanges.map((c) => c.pageUrl)];
   const urls = new Set(allUrls);
   // 모두 같은 페이지면 머리에 1번만, 다르면 항목마다 적는다(FR-7).
@@ -199,10 +216,26 @@ function changesPrompt(
   // 순서는 내역 순서를 따르고 병합·중복 제거를 하지 않는다(FR-2·E-8).
   for (const [index, c] of changes.entries()) {
     const heading = c.pseudoState ? `### ${index + 1}. \`${c.property}\` (${c.pseudoState})` : `### ${index + 1}. \`${c.property}\``;
+    const extraLines: string[] = [];
+    if (c.source?.origin === 'node_modules') {
+      const pkgText = c.source.externalPackage ? `, 패키지 ${inlineCode(c.source.externalPackage)}` : '';
+      extraLines.push(`- 출처: 외부 라이브러리 (\`node_modules\`${pkgText}) — 원본 수정 금지, 내부 CSS override 적용`);
+    }
+    if (c.cssContext) {
+      const layerList = c.cssContext.documentLayers.length > 0 ? c.cssContext.documentLayers.join(', ') : '(없음)';
+      const winningText = c.cssContext.winningUnlayered
+        ? 'unlayered'
+        : c.cssContext.winningLayer !== null
+          ? inlineCode(c.cssContext.winningLayer)
+          : 'layered';
+      const impText = c.cssContext.winningImportant ? ' (!important)' : '';
+      extraLines.push(`- CSS @layer: 문서 레이어 [${layerList}] / 승리 규칙: ${winningText}${impText}`);
+    }
     lines.push(
       '',
       heading,
       `- 위치: ${where(c.source)}`,
+      ...extraLines,
       ...componentLines(c.component, c.fallbackFrom),
       ...contextLines(c.props, c.instanceCount),
       `- 요소: ${inlineCode(c.selectorHint)}`,
@@ -257,6 +290,7 @@ function changesPrompt(
         changes.some((c) => c.token !== undefined),
         hasStyleViewport,
         hasPseudoState,
+        hasExternalOrigin,
       ),
     );
   }

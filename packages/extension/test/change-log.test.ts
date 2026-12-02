@@ -542,3 +542,76 @@ describe('pseudoState 키 분리·복원 검증·전송 (INT-024 FR-6·E-8)', ()
     expect(out[1]).not.toHaveProperty('pseudoState');
   });
 });
+
+describe('외부 라이브러리 출처 및 cssContext 보존·복원 (AC-1·FR-1)', () => {
+  it('sendable: source.origin·externalPackage·cssContext·before 레이어 메타를 보존하고 fallbackFrom은 제거한다', () => {
+    const entry = change({
+      id: 'ext-send-1',
+      source: {
+        file: 'src/Page.tsx',
+        line: 20,
+        column: 3,
+        inherited: true,
+        origin: 'node_modules',
+        externalPackage: '@mui/material',
+      },
+      fallbackFrom: 'MuiButton',
+      before: { authored: '#1976d2', computed: 'rgb(25, 118, 210)', layer: 'mui', unlayered: false },
+      cssContext: {
+        documentLayers: ['theme', 'base', 'mui'],
+        winningLayer: 'mui',
+        winningUnlayered: false,
+      },
+    });
+    const [out] = sendable([entry]);
+    expect(out.source.origin).toBe('node_modules');
+    expect(out.source.externalPackage).toBe('@mui/material');
+    expect(out.before).toEqual(entry.before);
+    expect(out.cssContext).toEqual(entry.cssContext);
+    expect(out).not.toHaveProperty('fallbackFrom');
+  });
+
+  it('restoreStale: 유효한 origin·externalPackage·cssContext는 보존하고 비정상 값은 정제한다', () => {
+    const valid = change({
+      id: 'ext-restore-ok',
+      source: {
+        file: 'src/Page.tsx',
+        line: 10,
+        column: 2,
+        inherited: true,
+        origin: 'node_modules',
+        externalPackage: '@mui/material',
+      },
+      cssContext: {
+        documentLayers: ['base', 'mui'],
+        winningLayer: 'mui',
+        winningUnlayered: false,
+        winningImportant: true,
+      },
+    });
+    const malformed = {
+      ...change({
+        id: 'ext-restore-bad',
+        source: {
+          file: 'src/Page.tsx',
+          line: 11,
+          column: 2,
+          inherited: true,
+          origin: 'invalid' as 'node_modules',
+          externalPackage: '   ',
+        },
+      }),
+      cssContext: { documentLayers: [''], winningLayer: null, winningUnlayered: 'yes' },
+    };
+
+    const restored = restoreStale([valid, malformed]);
+    expect(restored).toHaveLength(2);
+    expect(restored[0].source?.origin).toBe('node_modules');
+    expect(restored[0].source?.externalPackage).toBe('@mui/material');
+    expect(restored[0].cssContext).toEqual(valid.cssContext);
+
+    expect(restored[1].source).not.toHaveProperty('origin');
+    expect(restored[1].source).not.toHaveProperty('externalPackage');
+    expect(restored[1]).not.toHaveProperty('cssContext');
+  });
+});

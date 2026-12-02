@@ -1,5 +1,6 @@
 import {
   formatSourceLocation,
+  type ChangeOrigin,
   type ComponentRuntimeInfo,
   type InstanceCount,
   type LocationPrecision,
@@ -44,16 +45,35 @@ export function runtimeSourceRefOf(
   return runtime?.hostSource ?? info.definition ?? null;
 }
 
-export type RuntimeChangeSource = SourceLocation & { inherited: boolean; precision: LocationPrecision };
+export type RuntimeChangeSource = SourceLocation & {
+  inherited: boolean;
+  precision: LocationPrecision;
+  origin?: ChangeOrigin;
+  externalPackage?: string;
+};
 
 /** CSS 변경 source용 런타임 위치(FR-5·E-5). 위치가 없으면 null. 폴백 위치면 inherited=true(조상 위치). protected는 생략(D-S4). */
 export function runtimeChangeSource(
-  runtime: { info?: ComponentRuntimeInfo | null; hostSource?: RuntimeSourceRef; fallbackFrom?: string } | null | undefined,
+  runtime:
+    | {
+        info?: ComponentRuntimeInfo | null;
+        hostSource?: RuntimeSourceRef;
+        fallbackFrom?: string;
+        origin?: ChangeOrigin;
+        externalPackage?: string;
+      }
+    | null
+    | undefined,
 ): RuntimeChangeSource | null {
   const ref = runtimeSourceRefOf(runtime);
-  return ref
-    ? { ...runtimeSourceLocation(ref), inherited: runtime?.fallbackFrom !== undefined, precision: ref.precision }
-    : null;
+  if (!ref) return null;
+  return {
+    ...runtimeSourceLocation(ref),
+    inherited: runtime?.fallbackFrom !== undefined,
+    precision: ref.precision,
+    ...(runtime?.origin !== undefined ? { origin: runtime.origin } : {}),
+    ...(runtime?.externalPackage !== undefined ? { externalPackage: runtime.externalPackage } : {}),
+  };
 }
 
 /** 변경 위치 뒤에 붙이는 정확도 표기(INT-013 FR-9). 미기재(빌드 플러그인 위치)면 빈 문자열이다. */

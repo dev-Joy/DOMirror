@@ -146,6 +146,155 @@ describe('serializeChangesCss', () => {
     expect(css).toContain('/* [text] h1.title: "a *\\/ b" -> "c *\\/ d" */');
     expect(css).toContain('/* [remove] div.ad: <div> "광고 *\\/ 배너" */');
   });
+
+  it('① 기존 @layer + layered 변경: @layer 순서 선언과 @layer domirror-override 블록을 생성한다 (AC-4)', () => {
+    const muiLayered = styleChange({
+      id: 'ext-1',
+      source: {
+        file: 'src/App.tsx',
+        line: 10,
+        column: 3,
+        inherited: true,
+        origin: 'node_modules',
+        externalPackage: '@mui/material',
+      },
+      selectorHint: '.MuiButton-root',
+      property: 'background-color',
+      after: '#2563eb',
+      cssContext: {
+        documentLayers: ['theme', 'base', 'mui'],
+        winningLayer: 'mui',
+        winningUnlayered: false,
+      },
+    });
+
+    const css = serializeChangesCss([muiLayered], [], {
+      pageUrl: 'http://127.0.0.1:5173/',
+      exportedAt: '2026-12-02T00:00:00.000Z',
+    });
+
+    expect(css).toContain('@layer theme, base, mui, domirror-override;');
+    expect(css).toContain('@layer domirror-override {');
+    expect(css).toContain('/* source: @mui/material (node_modules) — internal override */');
+    expect(css).toContain('.MuiButton-root {\n    background-color: #2563eb;\n  }');
+  });
+
+  it('② @layer 미존재 또는 winningUnlayered: true 대상은 unlayered 블록과 Emotion 명시도 보강으로 출력한다 (AC-4)', () => {
+    const emotionChange = styleChange({
+      id: 'ext-unlayered',
+      source: {
+        file: 'src/App.tsx',
+        line: 15,
+        column: 5,
+        inherited: true,
+        origin: 'node_modules',
+        externalPackage: '@mui/material',
+      },
+      selectorHint: '.MuiButton-root',
+      property: 'background-color',
+      after: '#2563eb',
+      cssContext: {
+        documentLayers: [],
+        winningLayer: null,
+        winningUnlayered: true,
+      },
+    });
+
+    const css = serializeChangesCss([emotionChange], [], {
+      pageUrl: 'http://127.0.0.1:5173/',
+      exportedAt: '2026-12-02T00:00:00.000Z',
+    });
+
+    expect(css).not.toContain('@layer domirror-override');
+    expect(css).toContain('/* DOMirror overrides — unlayered (import last in entry; target won by unlayered rule) */');
+    expect(css).toContain('/* specificity boosted from: .MuiButton-root */');
+    expect(css).toContain('.MuiButton-root.MuiButton-root {\n  background-color: #2563eb;\n}');
+  });
+
+  it('③ layered와 unlayered 혼합 변경을 각각 분리 출력한다 (AC-4)', () => {
+    const layered = styleChange({
+      id: 'mix-1',
+      source: { ...SOURCE, origin: 'node_modules', externalPackage: '@mui/material' },
+      selectorHint: '.MuiCard-root',
+      property: 'padding',
+      after: '24px',
+      cssContext: { documentLayers: ['base', 'mui'], winningLayer: 'mui', winningUnlayered: false },
+    });
+    const unlayered = styleChange({
+      id: 'mix-2',
+      source: { ...SOURCE, origin: 'node_modules', externalPackage: '@mui/material' },
+      selectorHint: '.MuiButton-root',
+      property: 'color',
+      after: '#fff',
+      cssContext: { documentLayers: ['base', 'mui'], winningLayer: null, winningUnlayered: true },
+    });
+
+    const css = serializeChangesCss([layered, unlayered], [], {
+      pageUrl: 'http://127.0.0.1:5173/',
+      exportedAt: '2026-12-02T00:00:00.000Z',
+    });
+
+    expect(css).toContain('@layer base, mui, domirror-override;');
+    expect(css).toContain('@layer domirror-override {');
+    expect(css).toContain('.MuiCard-root {\n    padding: 24px;\n  }');
+    expect(css).toContain('/* DOMirror overrides — unlayered');
+    expect(css).toContain('.MuiButton-root.MuiButton-root {\n  color: #fff;\n}');
+  });
+
+  it('④ serializeChangesJson이 source.origin·externalPackage·before 레이어 메타·cssContext를 보존한다 (AC-4)', () => {
+    const ext = styleChange({
+      id: 'json-ext',
+      source: { ...SOURCE, inherited: true, origin: 'node_modules', externalPackage: '@mui/material' },
+      before: { authored: '#1976d2', computed: 'rgb(25, 118, 210)', layer: 'mui', unlayered: false, important: true },
+      cssContext: {
+        documentLayers: ['base', 'mui'],
+        winningLayer: 'mui',
+        winningUnlayered: false,
+        winningImportant: true,
+      },
+    });
+    const parsed = JSON.parse(
+      serializeChangesJson([ext], [], { pageUrl: 'http://127.0.0.1:5173/', exportedAt: '2026-12-02T00:00:00.000Z' }),
+    ) as ExportPayload;
+
+    expect(parsed.styles[0].source?.origin).toBe('node_modules');
+    expect(parsed.styles[0].source?.externalPackage).toBe('@mui/material');
+    expect(parsed.styles[0].before).toEqual(ext.before);
+    expect(parsed.styles[0].cssContext).toEqual(ext.cssContext);
+  });
+
+  it('⑤ @layer 문서에서 작성 규칙이 없는(before.authored: null, winningUnlayered: false) 신규 속성도 @layer domirror-override 블록으로 출력한다 (AC-3·AC-4)', () => {
+    const newProp = styleChange({
+      id: 'ext-new-prop',
+      source: {
+        file: 'src/App.tsx',
+        line: 20,
+        column: 5,
+        inherited: true,
+        origin: 'node_modules',
+        externalPackage: '@mui/material',
+      },
+      selectorHint: '.MuiButton-root',
+      property: 'margin-top',
+      before: { authored: null, computed: '0px' },
+      after: '16px',
+      cssContext: {
+        documentLayers: ['mui'],
+        winningLayer: null,
+        winningUnlayered: false,
+      },
+    });
+
+    const css = serializeChangesCss([newProp], [], {
+      pageUrl: 'http://127.0.0.1:5173/',
+      exportedAt: '2026-12-02T00:00:00.000Z',
+    });
+
+    expect(css).toContain('@layer mui, domirror-override;');
+    expect(css).toContain('@layer domirror-override {');
+    expect(css).toContain('.MuiButton-root {\n    margin-top: 16px;\n  }');
+    expect(css).not.toContain('/* DOMirror overrides — unlayered');
+  });
 });
 
 describe('buildExportFilename', () => {

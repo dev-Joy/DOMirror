@@ -56,6 +56,26 @@ export type ChangeStatus = 'pending' | 'in_progress' | 'applied';
 
 export type CommentStatus = 'open' | 'in_progress' | 'resolved';
 
+/** 스타일/콘텐츠 변경 대상의 출처 구분(외부 라이브러리 node_modules vs 프로젝트 내부). */
+export type ChangeOrigin = 'project' | 'node_modules';
+
+/** 변경 전 속성값과 선택적 CSS @layer 승리 규칙 메타데이터. */
+export interface BeforeValue {
+  authored: string | null;
+  computed: string;
+  layer?: string | null;
+  unlayered?: boolean;
+  important?: boolean;
+}
+
+/** 변경 대상 요소의 문서 CSS @layer 선언 순서 및 승리 규칙 컨텍스트. */
+export interface CssLayerContext {
+  documentLayers: string[];
+  winningLayer: string | null;
+  winningUnlayered: boolean;
+  winningImportant?: boolean;
+}
+
 export interface StyleChange {
   id: string;
   source: {
@@ -66,10 +86,14 @@ export interface StyleChange {
     protected?: boolean;
     /** 미기재=빌드 플러그인 위치. exact/line-unverified=React 런타임 위치(INT-013). */
     precision?: LocationPrecision;
+    /** 외부 라이브러리 출처 구분(선택). */
+    origin?: ChangeOrigin;
+    /** 외부 라이브러리 패키지명(예: '@mui/material', 선택). */
+    externalPackage?: string;
   };
   selectorHint: string;
   property: string;
-  before: { authored: string | null; computed: string };
+  before: BeforeValue;
   after: string;
   pageUrl: string;
   createdAt: string;
@@ -83,6 +107,8 @@ export interface StyleChange {
   viewport?: Viewport;
   /** 편집 대상 의사 상태 (생략 시 기본 상태, INT-024). */
   pseudoState?: PseudoState;
+  /** 변경 시점의 문서 @layer 순서 및 승리 규칙 컨텍스트(선택). */
+  cssContext?: CssLayerContext;
   status: ChangeStatus;
 }
 

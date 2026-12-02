@@ -1,4 +1,9 @@
-import { BRIDGE_OWNER_MAX, type ComponentRuntimeInfo, type RuntimeSourceRef } from '@domirror/shared';
+import {
+  BRIDGE_OWNER_MAX,
+  type ChangeOrigin,
+  type ComponentRuntimeInfo,
+  type RuntimeSourceRef,
+} from '@domirror/shared';
 
 /**
  * React fiber 중 이 모듈이 읽는 필드만 담은 구조적 인터페이스. 실제 fiber가 만족하며,
@@ -30,6 +35,10 @@ export interface RuntimeDescription {
   hostSource?: RuntimeSourceRef;
   /** 호스트 위치를 못 얻어 owner/return 상위에서 위치를 얻었을 때, 원래 컴포넌트 이름(INT-013 FR-3). 익스텐션 내부 전용. */
   fallbackFrom?: string;
+  /** 외부 라이브러리(node_modules) 출처 구분(선택). */
+  origin?: ChangeOrigin;
+  /** 외부 라이브러리 패키지명(예: '@mui/material', 선택). */
+  externalPackage?: string;
 }
 
 /** Fiber tag 상수(react-reconciler). 0 함수, 1 클래스, 3 HostRoot, 5 HostComponent, 11 forwardRef, 14 memo, 15 simpleMemo. */
@@ -61,6 +70,81 @@ const V8_FRAME = /^\s*at\s+(?:.*?\()?(.+?):(\d+):(\d+)\)?\s*$/;
 const NOISE_FRAME = /node_modules|@react-refresh|\.vite\/deps|react-dom|react-jsx/;
 /** CRA/Webpack dev 번들 프레임(원점 바로 아래 `/static/js/`·`.chunk.js`). 소스맵 없이는 프로젝트 위치가 아니므로 건너뛴다(E-3). */
 const WEBPACK_BUNDLE_FRAME = /^[a-z][\w+.-]*:\/\/[^/]+\/static\/js\/|\.chunk\.js(?:[?#]|$)/i;
+/** React 코어 런타임 패키지·URL은 외부 UI 라이브러리로 오탐하지 않도록 제외한다. */
+const REACT_INTERNAL_PKG = new Set(['react', 'react-dom', 'scheduler', 'react-refresh', 'react-is']);
+const REACT_INTERNAL_URL =
+  /(?:^|\/)(?:(?:react[-_]jsx(?:-dev)?-runtime|react[-_]dom|@?react-refresh|scheduler|react-is)(?:[/.@_+]|$)|react(?:[/.@]|$))/;
+
+/**
+ * `node_modules` 경로·URL에서 외부 패키지명(`@scope/pkg` 또는 `pkg`)을 추출한다.
+ * pnpm 중첩 경로(`node_modules/.pnpm/@mui+material@6.1.0/node_modules/@mui/material/...`)는
+ * 마지막 `/node_modules/` 세그먼트를 우선 사용하고, `.pnpm/` 잔여 경로도 복원한다.
+ * `.vite/`·`.cache/` 같은 번들러 캐시 디렉터리는 `undefined`를 돌려준다.
+ */
+export function extractNodeModulesPackage(url: string): string | undefined {
+  const normalized = url.trim().replace(/\\/g, '/').replace(/[?#].*$/, '');
+  if (normalized === '') return undefined;
+
+  let rest: string;
+  const marker = '/node_modules/';
+  const lastIdx = normalized.lastIndexOf(marker);
+  if (lastIdx >= 0) {
+    rest = normalized.slice(lastIdx + marker.length);
+  } else if (normalized.startsWith('node_modules/')) {
+    rest = normalized.slice('node_modules/'.length);
+  } else {
+    return undefined;
+  }
+
+  const segments = rest.split('/').filter((s) => s !== '');
+  if (segments.length === 0) return undefined;
+
+  if (segments[0] === '.pnpm') {
+    const entry = segments[1];
+    if (!entry) return undefined;
+    if (entry.startsWith('@')) {
+      const plusIdx = entry.indexOf('+');
+      if (plusIdx <= 1) return undefined;
+      const scope = entry.slice(0, plusIdx);
+      const afterPlus = entry.slice(plusIdx + 1);
+      const verIdx = afterPlus.indexOf('@');
+      const pkg = verIdx >= 0 ? afterPlus.slice(0, verIdx) : afterPlus;
+      return pkg !== '' ? `${scope}/${pkg}` : undefined;
+    }
+    const verIdx = entry.indexOf('@');
+    const pkg = verIdx >= 0 ? entry.slice(0, verIdx) : entry;
+    return pkg !== '' ? pkg : undefined;
+  }
+
+  if (segments[0].startsWith('.')) return undefined;
+  if (segments[0].startsWith('@')) {
+    if (!segments[1] || segments[1].startsWith('.')) return undefined;
+    return `${segments[0]}/${segments[1]}`;
+  }
+  return segments[0];
+}
+
+function isNodeModulesPath(normalizedUrl: string): boolean {
+  return normalizedUrl.includes('/node_modules/') || normalizedUrl.startsWith('node_modules/');
+}
+
+function classifyExternalNodeModulesUrl(url: string): { isNodeModules: boolean; isExternal: boolean; externalPackage?: string } {
+  const normalized = url.trim().replace(/\\/g, '/').replace(/[?#].*$/, '');
+  if (normalized === '' || !isNodeModulesPath(normalized)) {
+    return { isNodeModules: false, isExternal: false };
+  }
+  const externalPackage = extractNodeModulesPackage(normalized);
+  if (externalPackage !== undefined) {
+    if (REACT_INTERNAL_PKG.has(externalPackage)) {
+      return { isNodeModules: true, isExternal: false };
+    }
+    return { isNodeModules: true, isExternal: true, externalPackage };
+  }
+  if (REACT_INTERNAL_URL.test(normalized)) {
+    return { isNodeModules: true, isExternal: false };
+  }
+  return { isNodeModules: true, isExternal: true };
+}
 
 /**
  * 호스트 DOM 노드의 own key 중 `__reactFiber$` 접두 키에서 fiber를 읽는다(FR-2).
@@ -268,6 +352,53 @@ export function ancestorSourceRef(
   return undefined;
 }
 
+function detectExternalFromFiber(
+  fiber: FiberLike | null,
+): { origin: 'node_modules'; externalPackage?: string } | undefined {
+  if (!fiber) return undefined;
+
+  const source = (fiber as { _debugSource?: DebugSourceLike | null })._debugSource;
+  if (source && typeof source === 'object' && typeof source.fileName === 'string') {
+    const fileName = source.fileName.trim();
+    const classified = classifyExternalNodeModulesUrl(fileName);
+    if (classified.isExternal) {
+      return {
+        origin: 'node_modules',
+        ...(classified.externalPackage !== undefined ? { externalPackage: classified.externalPackage } : {}),
+      };
+    }
+    if (normalizeFile(fileName) !== null) return undefined;
+  }
+
+  for (const frame of parseStackFrames(fiber._debugStack)) {
+    const classified = classifyExternalNodeModulesUrl(frame.url);
+    if (classified.isExternal) {
+      return {
+        origin: 'node_modules',
+        ...(classified.externalPackage !== undefined ? { externalPackage: classified.externalPackage } : {}),
+      };
+    }
+    if (classified.isNodeModules) continue;
+    const normalized = frame.url.trim().replace(/\\/g, '/').replace(/[?#].*$/, '');
+    if (REACT_INTERNAL_URL.test(normalized)) continue;
+    if (!NOISE_FRAME.test(frame.url) && !WEBPACK_BUNDLE_FRAME.test(frame.url) && normalizeFile(frame.url) !== null) {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+function detectExternalOrigin(
+  fiber: FiberLike | null,
+  nearest: FiberLike | null,
+  own: RuntimeSourceRef | undefined,
+): { origin: 'node_modules'; externalPackage?: string } | undefined {
+  const fromFiber = detectExternalFromFiber(fiber);
+  if (fromFiber) return fromFiber;
+  if (own === undefined && nearest) return detectExternalFromFiber(nearest);
+  return undefined;
+}
+
 /**
  * 선택 요소의 fiber에서 컴포넌트 정보를 만든다(FR-3~FR-5).
  * - `definition`·`hostSource`: 호스트 fiber의 위치(컴포넌트 파일 안에서 호스트 태그를 쓴 곳)
@@ -280,7 +411,14 @@ export function describeRuntime(
 ): RuntimeDescription {
   const own = sourceRefFrom(fiber);
   const nearest = nearestComponent(fiber);
-  if (!nearest) return own ? { info: null, hostSource: own } : { info: null };
+  const external = detectExternalOrigin(fiber, nearest, own);
+  if (!nearest) {
+    return {
+      info: null,
+      ...(own ? { hostSource: own } : {}),
+      ...external,
+    };
+  }
 
   // 호스트 위치가 라이브러리(node_modules) 안이면 상위 프로젝트 컴포넌트 위치로 대신한다(INT-013 FR-1).
   const fallback = own ? undefined : ancestorSourceRef(fiber);
@@ -298,5 +436,9 @@ export function describeRuntime(
 
   const description: RuntimeDescription = hostSource ? { info, hostSource } : { info };
   if (fallback) description.fallbackFrom = componentName(nearest);
+  if (external) {
+    description.origin = external.origin;
+    if (external.externalPackage !== undefined) description.externalPackage = external.externalPackage;
+  }
   return description;
 }

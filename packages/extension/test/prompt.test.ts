@@ -765,3 +765,53 @@ describe('buildPrompt — 의사 상태 표기 및 자가 점검 (INT-024 FR-8)'
     expect(text).not.toContain(PSEUDO_CHECK);
   });
 });
+
+describe('buildPrompt — 외부 라이브러리 출처 및 CSS @layer 컨텍스트 (AC-4·FR-3)', () => {
+  const EXTERNAL_NOTE =
+    '- `외부 라이브러리(node_modules)` 출처 항목은 `node_modules` 원본을 수정하지 말고 프로젝트 내부 CSS override로 반영하세요.';
+  const LAYER_NOTE =
+    '- `CSS @layer`가 표기된 항목은 문서 레이어 순서를 고려해 기존 `@layer` 최후순위(`domirror-override`) 또는 unlayered 승리 시 엔트리 마지막 unlayered override 파일에 배치하세요.';
+  const EXTERNAL_CHECK =
+    '- [ ] 외부 라이브러리(`node_modules`) 출처 변경은 `node_modules` 원본을 수정하지 않고 프로젝트 내부 CSS override(`@layer` 최후순위 또는 엔트리 마지막 import)로 반영했다.';
+
+  it('외부 출처(origin/externalPackage)와 cssContext가 있으면 안내·항목 줄·자가 점검을 포함한다', () => {
+    const ext = change({
+      id: 'ext-prompt-1',
+      source: {
+        file: 'src/Page.tsx',
+        line: 20,
+        column: 3,
+        inherited: true,
+        origin: 'node_modules',
+        externalPackage: '@mui/material',
+      },
+      selectorHint: '.MuiButton-root',
+      property: 'background-color',
+      after: '#2563eb',
+      cssContext: {
+        documentLayers: ['theme', 'base', 'mui'],
+        winningLayer: 'mui',
+        winningUnlayered: false,
+        winningImportant: true,
+      },
+    });
+    const text = buildPrompt(changes(ext));
+
+    expect(text).toContain('- 출처: 외부 라이브러리 (`node_modules`, 패키지 `@mui/material`) — 원본 수정 금지, 내부 CSS override 적용');
+    expect(text).toContain('- CSS @layer: 문서 레이어 [theme, base, mui] / 승리 규칙: `mui` (!important)');
+    expect(count(text, EXTERNAL_NOTE)).toBe(1);
+    expect(count(text, LAYER_NOTE)).toBe(1);
+    expect(count(text, EXTERNAL_CHECK)).toBe(1);
+    expect(text.indexOf(EXTERNAL_CHECK)).toBeGreaterThan(text.indexOf('## 자가 점검'));
+    expect(text.indexOf(EXTERNAL_CHECK)).toBeLessThan(text.indexOf('## 반영 확인'));
+  });
+
+  it('일반 변경만 있으면 외부 출처·@layer 안내 및 자가 점검을 출력하지 않는다 (무회귀)', () => {
+    const text = buildPrompt(changes(change()));
+    expect(text).not.toContain('- 출처: 외부 라이브러리');
+    expect(text).not.toContain('- CSS @layer:');
+    expect(text).not.toContain(EXTERNAL_NOTE);
+    expect(text).not.toContain(LAYER_NOTE);
+    expect(text).not.toContain(EXTERNAL_CHECK);
+  });
+});

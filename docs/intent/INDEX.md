@@ -5,17 +5,17 @@
 ## 요약
 | 상태 | planned | active | hold | done | cancel | **합계** |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| 건수 | 2 | 0 | 0 | 26 | 0 | **28** |
+| 건수 | 1 | 1 | 0 | 26 | 0 | **28** |
 
 ## Planned (미착수)
 | ID | 제목 | 우선순위 | 태스크 | 갱신 |
 | :--- | :--- | :--- | :--- | :--- |
-| [INT-20261202-132804](planned/INT-20261202-132804-external-lib-css-layer-override/intent.md) | 외부 라이브러리 스타일 변경 시 CSS @layer 기반 내부 override 적용 | P2 | 0/1 | 2026-12-02 |
 | [INT-20261202-132805](planned/INT-20261202-132805-3d-exploded-view-ui-redesign/intent.md) | 3D 레이어 뷰어 UI 개편 (React Anatomy 수준) | P2 | 0/1 | 2026-12-02 |
 
 ## Active (작업 중)
 | ID | 제목 | 우선순위 | 태스크 | 갱신 |
 | :--- | :--- | :--- | :--- | :--- |
+| [INT-20261202-132804](active/INT-20261202-132804-external-lib-css-layer-override/intent.md) | 외부 라이브러리 스타일 변경 시 CSS @layer 기반 내부 override 적용 | P2 | 0/6 | 2026-12-02 |
 
 ## Hold (보류)
 | ID | 제목 | 보류 사유 | 재개 조건 | 갱신 |

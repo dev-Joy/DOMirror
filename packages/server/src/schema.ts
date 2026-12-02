@@ -1,9 +1,12 @@
 import type {
+  BeforeValue,
+  ChangeOrigin,
   ChangeStatus,
   CommentStatus,
   ComponentRuntimeInfo,
   ContentChange,
   ContentChangeInput,
+  CssLayerContext,
   ElementScreenshotInput,
   InstanceCount,
   LocationPrecision,
@@ -81,6 +84,23 @@ export const ChangeStatusSchema = z.enum(['pending', 'in_progress', 'applied']) 
 
 export const CommentStatusSchema = z.enum(['open', 'in_progress', 'resolved']) satisfies z.ZodType<CommentStatus>;
 
+const ChangeOriginSchema = z.enum(['project', 'node_modules']) satisfies z.ZodType<ChangeOrigin>;
+
+const BeforeValueSchema = z.object({
+  authored: z.string().nullable(),
+  computed: z.string(),
+  layer: z.string().nullable().optional(),
+  unlayered: z.boolean().optional(),
+  important: z.boolean().optional(),
+}) satisfies z.ZodType<BeforeValue>;
+
+const CssLayerContextSchema = z.object({
+  documentLayers: z.array(z.string().min(1).max(STYLE_PROP_MAX)).max(200),
+  winningLayer: z.string().max(STYLE_PROP_MAX).nullable(),
+  winningUnlayered: z.boolean(),
+  winningImportant: z.boolean().optional(),
+}) satisfies z.ZodType<CssLayerContext>;
+
 const ChangeSourceSchema = z.object({
   file: z.string().min(1),
   line: PositiveInt,
@@ -88,6 +108,8 @@ const ChangeSourceSchema = z.object({
   inherited: z.boolean(),
   protected: z.boolean().optional(),
   precision: LocationPrecisionSchema.optional(),
+  origin: ChangeOriginSchema.optional(),
+  externalPackage: z.string().min(1).max(STYLE_PROP_MAX).optional(),
 });
 
 export const StyleChangeInputSchema = z.object({
@@ -95,10 +117,7 @@ export const StyleChangeInputSchema = z.object({
   source: ChangeSourceSchema,
   selectorHint: z.string(),
   property: z.string().min(1),
-  before: z.object({
-    authored: z.string().nullable(),
-    computed: z.string(),
-  }),
+  before: BeforeValueSchema,
   after: z.string(),
   pageUrl: z.string(),
   createdAt: z.string(),
@@ -107,6 +126,7 @@ export const StyleChangeInputSchema = z.object({
   token: StyleTokenSchema.optional(),
   viewport: ViewportSchema.optional(),
   pseudoState: PseudoStateSchema.optional(),
+  cssContext: CssLayerContextSchema.optional(),
 }) satisfies z.ZodType<StyleChangeInput>;
 
 export const StyleChangeSchema = StyleChangeInputSchema.extend({

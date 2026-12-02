@@ -1,7 +1,7 @@
 ---
 id: INT-20261202-132804
 title: 외부 라이브러리 스타일 변경 시 CSS @layer 기반 내부 override 적용
-status: planned
+status: active
 priority: P2
 created: 2026-12-02
 updated: 2026-12-02
@@ -57,4 +57,9 @@ updated_at: 2026-12-02T13:40:24+09:00
 - [x] 적용 트리거 조건: 외부 라이브러리/보호 영역 변경을 항상 자동 override 적용할 것인가, 아니면 사용자 확인(또는 특정 플래그/옵션) 후 override할 것인가? → 답변: 외부 라이브러리(node_modules)는 자동 내부 override, 내부 디자인 시스템(designSystem 패턴)은 확인 후 적용 (2026-12-02)
 
 ## 작업 (Tasks)
-- [ ] T-01 [P2] (착수 시 분해 예정)
+- [ ] T-01 [P2] 공유 타입(@domirror/shared) 및 서버 스키마·보호 영역 판정(@domirror/server) 확장
+- [ ] T-02 [P2] 익스텐션 외부 라이브러리 출처 감지 및 전송 보존(@domirror/extension) (depends: T-01)
+- [ ] T-03 [P2] CSS @layer 선언 순서 수집 및 캐스케이드 엔진 구현(@domirror/extension) (depends: T-01)
+- [ ] T-04 [P2] @layer 인식 CSS 내보내기 및 프롬프트 보강(@domirror/extension) (depends: T-02, T-03)
+- [ ] T-05 [P2] 전역 스킬 z_skill_domirror 정책 개정 (depends: T-04)
+- [ ] T-06 [P2] README.md 동기화 및 모노레포 전수 검증 (depends: T-05)

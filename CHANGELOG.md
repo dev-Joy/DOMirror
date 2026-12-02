@@ -2,6 +2,19 @@
 
 이 파일은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따르며, `z_skill_git_commit`이 `main`/`master` 커밋 시 버전과 함께 자동 갱신합니다.
 
+## [0.1.87] - 2026-12-02
+
+### Added
+
+- 외부 라이브러리(`node_modules`) 컴포넌트 출처 메타데이터(`source.origin`, `source.externalPackage`) 감지·전송 및 `@domirror/shared`·`@domirror/server` 선택 스키마 확장
+- CSS Cascade Level 5 기반 `@layer` 선언 순서·중첩·익명·unlayered 및 `!important` 레이어 역전 우선순위 계산(`readBeforeWithContext`, `cssContext`, `before.{layer,unlayered,important}`)
+- `@layer` 인식 CSS 내보내기(`@layer ..., domirror-override;` / `@layer domirror-override { ... }` vs Emotion 등 unlayered 분리 출력 및 명시도 보강)와 AI 프롬프트 외부 출처·`@layer` 안내 추가
+
+### Changed
+
+- `@domirror/server` 보호 영역 경고(`withProtectionWarning`) 및 MCP `list_pending_changes` 설명을 외부 라이브러리(`reason: 'node_modules'`, 내부 CSS override 권장)와 내부 디자인 시스템(`reason: 'pattern'`, 사용자 확인)으로 분리
+- `README.md`의 `@layer` 캐스케이드 지원 범위 및 보호 영역·외부 라이브러리 override 안내 최신화
+
 ## [0.1.86] - 2026-12-02
 
 ### Changed

@@ -142,6 +142,32 @@ describe('runtimeChangeSource — CSS 변경 source 채움 (INT-013 AC-3)', () =
     expect(runtimeChangeSource(null)).toBeNull();
     expect(runtimeChangeSource(undefined)).toBeNull();
   });
+
+  it('origin과 externalPackage가 있으면 함께 매핑하고 없으면 생략한다 (AC-1)', () => {
+    const ext = runtimeChangeSource({
+      info,
+      hostSource: { file: 'src/Page.tsx', line: 10, column: 3, precision: 'line-unverified' },
+      fallbackFrom: 'MuiButton',
+      origin: 'node_modules',
+      externalPackage: '@mui/material',
+    });
+    expect(ext).toEqual({
+      file: 'src/Page.tsx',
+      line: 10,
+      column: 3,
+      inherited: true,
+      precision: 'line-unverified',
+      origin: 'node_modules',
+      externalPackage: '@mui/material',
+    });
+
+    const plain = runtimeChangeSource({
+      info,
+      hostSource: { file: 'src/Card.tsx', line: 5, column: 1, precision: 'exact' },
+    });
+    expect(plain).not.toHaveProperty('origin');
+    expect(plain).not.toHaveProperty('externalPackage');
+  });
 });
 
 describe('precisionSuffix (INT-013 FR-9)', () => {

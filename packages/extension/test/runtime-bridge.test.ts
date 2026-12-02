@@ -410,4 +410,22 @@ describe('toRuntimeBridgeResult — propsTree·styleProps 검증 및 정제 (INT
     expect(result.props).toBe('{ variant: "primary" }');
     expect(result.instanceCount).toEqual({ count: 2, capped: false });
   });
+
+  it('유효한 origin·externalPackage는 보존하고 비정상 값은 안전 폐기한다 (AC-1)', () => {
+    const valid = pick({
+      ...validResult,
+      origin: 'node_modules',
+      externalPackage: '@mui/material',
+    });
+    expect(valid.origin).toBe('node_modules');
+    expect(valid.externalPackage).toBe('@mui/material');
+
+    const invalid = pick({
+      ...validResult,
+      origin: 'cdn',
+      externalPackage: '   ',
+    });
+    expect(invalid).not.toHaveProperty('origin');
+    expect(invalid).not.toHaveProperty('externalPackage');
+  });
 });

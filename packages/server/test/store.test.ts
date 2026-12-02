@@ -95,4 +95,51 @@ describe('ChangeStore', () => {
     expect(store.pendingCount()).toBe(1);
     expect(store.listStatuses()).toEqual([{ id: 'a', status: 'pending' }]);
   });
+
+  it('source.origin·externalPackage·cssContext·before 레이어 메타를 손실 없이 저장·조회한다', () => {
+    const store = new ChangeStore();
+    store.upsert([
+      {
+        ...change('ext-1', '#2563eb'),
+        source: {
+          file: 'src/App.tsx',
+          line: 12,
+          column: 5,
+          inherited: true,
+          origin: 'node_modules',
+          externalPackage: '@mui/material',
+        },
+        before: {
+          authored: '#1976d2',
+          computed: 'rgb(25, 118, 210)',
+          layer: 'mui',
+          unlayered: false,
+          important: true,
+        },
+        cssContext: {
+          documentLayers: ['theme', 'base', 'mui'],
+          winningLayer: 'mui',
+          winningUnlayered: false,
+          winningImportant: true,
+        },
+      },
+    ]);
+
+    const stored = store.listPending()[0];
+    expect(stored?.source.origin).toBe('node_modules');
+    expect(stored?.source.externalPackage).toBe('@mui/material');
+    expect(stored?.before).toEqual({
+      authored: '#1976d2',
+      computed: 'rgb(25, 118, 210)',
+      layer: 'mui',
+      unlayered: false,
+      important: true,
+    });
+    expect(stored?.cssContext).toEqual({
+      documentLayers: ['theme', 'base', 'mui'],
+      winningLayer: 'mui',
+      winningUnlayered: false,
+      winningImportant: true,
+    });
+  });
 });

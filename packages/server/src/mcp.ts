@@ -46,7 +46,8 @@ export function createMcpFactory(
         description:
           'Returns style changes edited in the browser that are not yet applied to source. ' +
           'Each change has the source location (file:line:column), CSS property, before value and new value. ' +
-          'Changes whose source is in a protected area (shared component or design system source) carry a warning field; confirm with the user before editing the original.' +
+          'Changes whose source is in a protected area carry a warning field: when warning.reason === "node_modules" (external library component, also signaled by source.origin === "node_modules" and optional source.externalPackage), do not edit files under node_modules — apply a project-internal CSS override instead; when warning.reason === "pattern" (internal design system / shared component), confirm with the user before editing the original.' +
+          ' An optional cssContext ({documentLayers, winningLayer, winningUnlayered, winningImportant}) describes the document @layer declaration order and winning rule context for the property — place layered overrides in the last @layer (e.g. domirror-override) and unlayered overrides in an unlayered stylesheet imported last.' +
           ' An optional instanceCount ({count, capped}) is how many instances of the same component were rendered on the page when the change was recorded — editing the shared component changes all of them; capped=true means the scan limit was reached (read as N+).' +
           ' An optional styleProps ({variant, size, className}) provides whitelisted style-conditional props context from the selected component so you can decide whether to edit only a specific prop branch.' +
           ' An optional token ({name, value}) indicates that after references a CSS custom property token (var(--name)) along with its resolved value at edit time — apply the token reference rather than hardcoding the literal resolved value.' +

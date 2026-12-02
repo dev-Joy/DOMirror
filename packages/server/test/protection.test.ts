@@ -5,7 +5,7 @@ import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/cli
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { CommentStore } from '../src/comment-store.js';
 import { createHttpServer } from '../src/http.js';
-import { PROTECTED_AREA_MESSAGE, withProtectionWarning } from '../src/protection.js';
+import { NODE_MODULES_AREA_MESSAGE, PROTECTED_AREA_MESSAGE, withProtectionWarning } from '../src/protection.js';
 import { ChangeStore } from '../src/store.js';
 
 // 기존 http.integration.test.ts와 상태를 공유하지 않도록 이 파일 전용 서버를 만든다.
@@ -90,7 +90,64 @@ describe('withProtectionWarning', () => {
       ...change({ source: { file: 'node_modules/@acme/ui/src/Button.tsx', line: 3, column: 1, inherited: false, protected: true } }),
       status: 'pending',
     });
-    expect(out.warning?.reason).toBe('node_modules');
+    expect(out.warning).toEqual({
+      code: 'protected-area',
+      reason: 'node_modules',
+      message: NODE_MODULES_AREA_MESSAGE,
+    });
+  });
+
+  it('source.origin: node_modules → reason: node_modules와 NODE_MODULES_AREA_MESSAGE를 반환한다', () => {
+    const out = withProtectionWarning({
+      ...change({
+        source: {
+          file: 'src/App.tsx',
+          line: 10,
+          column: 5,
+          inherited: true,
+          origin: 'node_modules',
+          externalPackage: '@mui/material',
+        },
+      }),
+      status: 'pending',
+    });
+    expect(out.warning).toEqual({
+      code: 'protected-area',
+      reason: 'node_modules',
+      message: NODE_MODULES_AREA_MESSAGE,
+    });
+  });
+
+  it('source.origin: node_modules는 source.protected: true보다 우선한다', () => {
+    const out = withProtectionWarning({
+      ...change({
+        source: {
+          file: 'src/ds/Wrapper.tsx',
+          line: 10,
+          column: 5,
+          inherited: true,
+          protected: true,
+          origin: 'node_modules',
+          externalPackage: '@mui/material',
+        },
+      }),
+      status: 'pending',
+    });
+    expect(out.warning).toEqual({
+      code: 'protected-area',
+      reason: 'node_modules',
+      message: NODE_MODULES_AREA_MESSAGE,
+    });
+  });
+
+  it('source.origin: project이고 protected가 아니면 경고를 만들지 않는다', () => {
+    const original: StyleChange = {
+      ...change({ source: { file: 'src/App.tsx', line: 3, column: 1, inherited: false, origin: 'project' } }),
+      status: 'pending',
+    };
+    const out = withProtectionWarning(original);
+    expect('warning' in out).toBe(false);
+    expect(out).toBe(original);
   });
 
   it('보호 대상이 아니면 warning 필드 없이 같은 참조를 돌려준다', () => {
@@ -155,5 +212,29 @@ describe('protected area warning (HTTP + MCP)', () => {
     const listed = (structuredContent as { changes: { id: string }[] }).changes.find((c) => c.id === id);
     expect(listed).toMatchObject({ id, source: { protected: false } });
     expect(listed && 'warning' in listed).toBe(false);
+  });
+
+  it('source.origin: node_modules 변경은 list_pending_changes에서 reason: node_modules 경고를 반환한다', async () => {
+    const id = 'chg-node-modules-h';
+    const target = change({
+      id,
+      source: {
+        file: 'src/pages/Home.tsx',
+        line: 24,
+        column: 9,
+        inherited: true,
+        origin: 'node_modules',
+        externalPackage: '@mui/material',
+      },
+    });
+    expect((await postChanges(JSON.stringify({ changes: [target] }))).status).toBe(200);
+
+    const { structuredContent } = await listPendingChanges();
+    const listed = findChange(structuredContent, id);
+    expect(listed.warning).toEqual({
+      code: 'protected-area',
+      reason: 'node_modules',
+      message: NODE_MODULES_AREA_MESSAGE,
+    });
   });
 });

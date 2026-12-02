@@ -2,6 +2,7 @@ import {
   BRIDGE_CHANNEL,
   BRIDGE_MARKER_ATTR,
   BRIDGE_TIMEOUT_MS,
+  type ChangeOrigin,
   type ComponentRuntimeInfo,
   type InstanceCount,
   type RuntimeSourceRef,
@@ -32,6 +33,10 @@ export interface RuntimeBridgeResult {
   instanceCount?: InstanceCount;
   /** 라이브러리 컴포넌트 위치 대신 상위 위치를 쓸 때 원래 컴포넌트 이름(INT-013 FR-3). 로컬 전용. */
   fallbackFrom?: string;
+  /** 외부 라이브러리(node_modules) 출처 구분(선택). */
+  origin?: ChangeOrigin;
+  /** 외부 라이브러리 패키지명(예: '@mui/material', 선택). */
+  externalPackage?: string;
 }
 
 /** `fallbackFrom` 최대 길이. 넘으면 그 필드만 버린다. */
@@ -83,6 +88,14 @@ export function toRuntimeBridgeResult(message: BridgeResultMessage): RuntimeBrid
   const fallbackFrom: unknown = message.fallbackFrom;
   if (typeof fallbackFrom === 'string' && fallbackFrom.trim() !== '' && fallbackFrom.length <= FALLBACK_NAME_MAX) {
     result.fallbackFrom = fallbackFrom;
+  }
+  const origin: unknown = message.origin;
+  if (origin === 'project' || origin === 'node_modules') {
+    result.origin = origin;
+  }
+  const externalPackage: unknown = message.externalPackage;
+  if (typeof externalPackage === 'string' && externalPackage.trim() !== '' && externalPackage.length <= FALLBACK_NAME_MAX) {
+    result.externalPackage = externalPackage;
   }
   return result;
 }

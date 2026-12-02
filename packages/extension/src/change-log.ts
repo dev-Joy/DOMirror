@@ -1,7 +1,9 @@
 import {
   formatSourceLocation,
   PSEUDO_STATES,
+  type ChangeOrigin,
   type ComponentRuntimeInfo,
+  type CssLayerContext,
   type PseudoState,
   type StyleChangeInput,
 } from '@domirror/shared';
@@ -166,15 +168,65 @@ export function diffLog(prev: readonly LocalChange[], next: readonly LocalChange
   return { dirty, removed };
 }
 
+const EXTERNAL_PACKAGE_MAX = 200;
+
+function isValidChangeOrigin(value: unknown): value is ChangeOrigin {
+  return value === 'project' || value === 'node_modules';
+}
+
+function sanitizeSourceOrigin(source: StyleChangeInput['source']): StyleChangeInput['source'] {
+  const { origin: rawOrigin, externalPackage: rawPkg, ...rest } = source;
+  const origin = isValidChangeOrigin(rawOrigin) ? rawOrigin : undefined;
+  const externalPackage =
+    typeof rawPkg === 'string' && rawPkg.trim() !== '' && rawPkg.length <= EXTERNAL_PACKAGE_MAX ? rawPkg : undefined;
+  return {
+    ...rest,
+    ...(origin !== undefined ? { origin } : {}),
+    ...(externalPackage !== undefined ? { externalPackage } : {}),
+  };
+}
+
+function isValidCssLayerContext(value: unknown): value is CssLayerContext {
+  if (!value || typeof value !== 'object') return false;
+  const ctx = value as Partial<CssLayerContext>;
+  if (!Array.isArray(ctx.documentLayers) || ctx.documentLayers.length > 200) return false;
+  if (ctx.documentLayers.some((item) => typeof item !== 'string' || item === '' || item.length > EXTERNAL_PACKAGE_MAX)) {
+    return false;
+  }
+  if (ctx.winningLayer !== null && (typeof ctx.winningLayer !== 'string' || ctx.winningLayer.length > EXTERNAL_PACKAGE_MAX)) {
+    return false;
+  }
+  if (typeof ctx.winningUnlayered !== 'boolean') return false;
+  if (ctx.winningImportant !== undefined && typeof ctx.winningImportant !== 'boolean') return false;
+  return true;
+}
+
 /** 저장소에서 읽은 항목을 복원 상태로 표시한다(E-6). 형태가 맞지 않는 값은 버리고 styleProps는 제거하며 경로를 정규화한다(INT-016·INT-017·INT-018·INT-022). */
 export function restoreStale(entries: readonly unknown[], root?: string | null): LocalChange[] {
   return entries.filter(isLocalChange).map((c) => {
-    const { styleProps: _styleProps, component: rawComponent, token: rawToken, viewport: rawViewport, ...rest } = c;
-    const source = rest.source ? { ...rest.source, file: toProjectPath(rest.source.file, root) } : null;
+    const {
+      styleProps: _styleProps,
+      component: rawComponent,
+      token: rawToken,
+      viewport: rawViewport,
+      cssContext: rawCssContext,
+      ...rest
+    } = c;
+    const source = rest.source
+      ? sanitizeSourceOrigin({ ...rest.source, file: toProjectPath(rest.source.file, root) })
+      : null;
     const component = isComponentRuntimeInfo(rawComponent) ? normalizeRuntimeInfo(rawComponent, root) : undefined;
     const token = isValidStyleToken(rawToken) ? { name: rawToken.name, value: rawToken.value } : undefined;
     const viewport = isValidViewport(rawViewport)
       ? { width: rawViewport.width, breakpoint: rawViewport.breakpoint }
+      : undefined;
+    const cssContext = isValidCssLayerContext(rawCssContext)
+      ? {
+          documentLayers: [...rawCssContext.documentLayers],
+          winningLayer: rawCssContext.winningLayer,
+          winningUnlayered: rawCssContext.winningUnlayered,
+          ...(rawCssContext.winningImportant !== undefined ? { winningImportant: rawCssContext.winningImportant } : {}),
+        }
       : undefined;
     return {
       ...rest,
@@ -182,6 +234,7 @@ export function restoreStale(entries: readonly unknown[], root?: string | null):
       ...(component !== undefined ? { component } : {}),
       ...(token !== undefined ? { token } : {}),
       ...(viewport !== undefined ? { viewport } : {}),
+      ...(cssContext !== undefined ? { cssContext } : {}),
       stale: true,
     };
   });

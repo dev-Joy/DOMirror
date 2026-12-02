@@ -4,6 +4,7 @@ import {
   ancestorSourceRef,
   componentName,
   describeRuntime,
+  extractNodeModulesPackage,
   fiberFromNode,
   nearestComponent,
   normalizeFile,
@@ -310,6 +311,8 @@ describe('describeRuntime', () => {
     });
     expect(described.info?.callSite).toEqual({ file: 'src/App.tsx', line: 47, column: 20, precision: 'line-unverified' });
     expect(described.info?.owners).toEqual(['Card', 'App']);
+    expect(described.origin).toBeUndefined();
+    expect(described.externalPackage).toBeUndefined();
   });
 
   it('컴포넌트 fiber가 없으면 info는 null이고 hostSource만 남는다 (E-1)', () => {
@@ -362,6 +365,8 @@ describe('describeRuntime — 라이브러리 상위 폴백 (INT-013)', () => {
 
     expect(describeRuntime(host)).toEqual({
       info: { name: 'MuiTypographyRoot', via: 'fiber', owners: ['MuiTypographyRoot', 'Typography', 'MainMenuView'] },
+      origin: 'node_modules',
+      externalPackage: '@mui/material',
     });
   });
 
@@ -441,5 +446,200 @@ describe('describeRuntime — 라이브러리 상위 폴백 (INT-013)', () => {
     expect('fallbackFrom' in described).toBe(false);
     // 폴백이 아니면 callSite는 nearest 자신의 위치만 본다(MuiTypographyRoot는 위치 없음).
     expect(described.info?.callSite).toBeUndefined();
+  });
+});
+
+describe('외부 라이브러리(node_modules) 출처 감지 (AC-1·FR-1)', () => {
+  it('extractNodeModulesPackage: scoped·일반·pnpm·Windows·쿼리·캐시를 정확히 파싱한다', () => {
+    expect(extractNodeModulesPackage('http://localhost:5173/node_modules/@mui/material/Button/Button.js?v=123')).toBe(
+      '@mui/material',
+    );
+    expect(extractNodeModulesPackage('/workspace/node_modules/antd/es/button/index.js')).toBe('antd');
+    expect(
+      extractNodeModulesPackage(
+        '/workspace/node_modules/.pnpm/@mui+material@6.1.0_react@19/node_modules/@mui/material/Button.js',
+      ),
+    ).toBe('@mui/material');
+    expect(extractNodeModulesPackage('/workspace/node_modules/.pnpm/@mui+material@6.1.0/index.js')).toBe(
+      '@mui/material',
+    );
+    expect(extractNodeModulesPackage('C:\\work\\app\\node_modules\\@mui\\material\\Button\\Button.js?t=1')).toBe(
+      '@mui/material',
+    );
+    expect(extractNodeModulesPackage('http://localhost:5173/node_modules/.vite/deps/@mui_material.js?v=1')).toBeUndefined();
+    expect(extractNodeModulesPackage('http://localhost:5173/src/App.tsx')).toBeUndefined();
+  });
+
+  it('describeRuntime: node_modules 라이브러리 프레임이면 origin: node_modules와 externalPackage를 보존한다', () => {
+    const root = makeFiber({ tag: 3 });
+    const owner = makeFiber({
+      tag: 0,
+      type: function Page() {},
+      return: root,
+      _debugStack: stackOf('Page (http://localhost:5173/src/Page.tsx:15:5)'),
+    });
+    const muiBtn = makeFiber({
+      tag: 11,
+      type: { displayName: 'MuiButton' },
+      return: owner,
+      _debugOwner: owner,
+      _debugStack: stackOf('Button (http://localhost:5173/node_modules/@mui/material/Button/Button.js?v=1:42:3)'),
+    });
+    const host = makeFiber({
+      tag: 5,
+      type: 'button',
+      return: muiBtn,
+      _debugOwner: muiBtn,
+      _debugStack: stackOf('Button (http://localhost:5173/node_modules/@mui/material/Button/Button.js?v=1:50:7)'),
+    });
+
+    const described = describeRuntime(host);
+    expect(described.origin).toBe('node_modules');
+    expect(described.externalPackage).toBe('@mui/material');
+    expect(described.fallbackFrom).toBe('MuiButton');
+    expect(described.hostSource?.file).toBe('src/Page.tsx');
+  });
+
+  it('describeRuntime: React 코어 내부 프레임만 있으면 외부 라이브러리로 오탐하지 않는다', () => {
+    const root = makeFiber({ tag: 3 });
+    const owner = makeFiber({
+      tag: 0,
+      type: function Card() {},
+      return: root,
+      _debugStack: stackOf(
+        'jsxDEV (http://localhost:5173/node_modules/react/jsx-dev-runtime.js:10:1)',
+        'Card (http://localhost:5173/src/Card.tsx:12:5)',
+      ),
+    });
+    const host = makeFiber({
+      tag: 5,
+      type: 'div',
+      return: owner,
+      _debugOwner: owner,
+      _debugStack: stackOf(
+        'jsxDEV (http://localhost:5173/node_modules/react/jsx-dev-runtime.js:10:1)',
+        'Card (http://localhost:5173/src/Card.tsx:14:7)',
+      ),
+    });
+
+    const described = describeRuntime(host);
+    expect(described.origin).toBeUndefined();
+    expect(described.externalPackage).toBeUndefined();
+    expect(described.hostSource?.file).toBe('src/Card.tsx');
+  });
+
+  it('describeRuntime: Vite 프리번들 react_jsx-dev-runtime·react.js·react-is는 제외하고 react-router 등 react-* 서드파티는 node_modules로 감지한다', () => {
+    const root = makeFiber({ tag: 3 });
+    const app = makeFiber({
+      tag: 0,
+      type: function App() {},
+      return: root,
+      _debugStack: stackOf(
+        'jsxDEV (http://localhost:5173/node_modules/.vite/deps/react_jsx-dev-runtime.js?v=1:10:1)',
+        'createElement (http://localhost:5173/node_modules/.vite/deps/react.js?v=1:20:1)',
+        'isElement (http://localhost:5173/node_modules/.vite/deps/react-is.js?v=1:30:1)',
+        'App (http://localhost:5173/src/App.tsx:12:5)',
+      ),
+    });
+    const hostNormal = makeFiber({
+      tag: 5,
+      type: 'div',
+      return: app,
+      _debugOwner: app,
+      _debugStack: stackOf(
+        'jsxDEV (http://localhost:5173/node_modules/.vite/deps/react_jsx-dev-runtime.js?v=1:10:1)',
+        'App (http://localhost:5173/src/App.tsx:14:7)',
+      ),
+    });
+
+    const normalDescribed = describeRuntime(hostNormal);
+    expect(normalDescribed.origin).toBeUndefined();
+    expect(normalDescribed.externalPackage).toBeUndefined();
+
+    const routerLink = makeFiber({
+      tag: 11,
+      type: { displayName: 'Link' },
+      return: app,
+      _debugOwner: app,
+      _debugStack: stackOf(
+        'Link (http://localhost:5173/node_modules/react-router/dist/index.js?v=1:50:3)',
+      ),
+    });
+    const hostRouter = makeFiber({
+      tag: 5,
+      type: 'a',
+      return: routerLink,
+      _debugOwner: routerLink,
+      _debugStack: stackOf(
+        'Link (http://localhost:5173/node_modules/react-router/dist/index.js?v=1:55:5)',
+      ),
+    });
+
+    const routerDescribed = describeRuntime(hostRouter);
+    expect(routerDescribed.origin).toBe('node_modules');
+    expect(routerDescribed.externalPackage).toBe('react-router');
+    expect(routerDescribed.hostSource?.file).toBe('src/App.tsx');
+  });
+
+  it('describeRuntime: 경로에 /react/가 포함된 서드파티 UI 라이브러리(@chakra-ui/react·@headlessui/react·@emotion/react·swiper/react)를 node_modules로 정확히 감지한다', () => {
+    const cases = [
+      {
+        name: 'ChakraButton',
+        url: 'http://localhost:5173/node_modules/@chakra-ui/react/dist/esm/components/button/button.js?v=1',
+        expectedPkg: '@chakra-ui/react',
+      },
+      {
+        name: 'DialogPanel',
+        url: 'http://localhost:5173/node_modules/@headlessui/react/dist/components/dialog/dialog.js?v=1',
+        expectedPkg: '@headlessui/react',
+      },
+      {
+        name: 'EmotionBox',
+        url: 'http://localhost:5173/node_modules/@emotion/react/dist/emotion-react.esm.js?v=1',
+        expectedPkg: '@emotion/react',
+      },
+      {
+        name: 'SwiperSlide',
+        url: 'http://localhost:5173/node_modules/swiper/react/swiper-slide.js?v=1',
+        expectedPkg: 'swiper',
+      },
+    ];
+
+    for (const { name, url, expectedPkg } of cases) {
+      const root = makeFiber({ tag: 3 });
+      const app = makeFiber({
+        tag: 0,
+        type: function App() {},
+        return: root,
+        _debugStack: stackOf('App (http://localhost:5173/src/App.tsx:20:5)'),
+      });
+      const libComp = makeFiber({
+        tag: 11,
+        type: { displayName: name },
+        return: app,
+        _debugOwner: app,
+        _debugStack: stackOf(`${name} (${url}:12:3)`),
+      });
+      const host = makeFiber({
+        tag: 5,
+        type: 'div',
+        return: libComp,
+        _debugOwner: libComp,
+        _debugStack: stackOf(`${name} (${url}:18:7)`),
+      });
+
+      const described = describeRuntime(host);
+      expect(described.origin).toBe('node_modules');
+      expect(described.externalPackage).toBe(expectedPkg);
+      expect(described.hostSource?.file).toBe('src/App.tsx');
+
+      const hostWithSource = withDebugSource(
+        makeFiber({ tag: 5, type: 'div', return: libComp, _debugOwner: libComp }),
+        { fileName: url, lineNumber: 18, columnNumber: 7 },
+      );
+      const fromSource = describeRuntime(hostWithSource);
+      expect(fromSource.origin).toBe('node_modules');
+      expect(fromSource.externalPackage).toBe(expectedPkg);
+    }
   });
 });
