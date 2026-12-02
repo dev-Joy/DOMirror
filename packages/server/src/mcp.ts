@@ -4,6 +4,7 @@ import * as z from 'zod/v4';
 import type { CommentStore } from './comment-store.js';
 import { ContentChangeStore } from './content-store.js';
 import { DEFAULT_WAIT_SECONDS, HandoffHub, MAX_WAIT_SECONDS } from './handoff.js';
+import { type PathResolutionResult, withResolvedPath } from './path-resolver.js';
 import { withProtectionWarning } from './protection.js';
 import {
   ChangeStatusSchema,
@@ -33,6 +34,7 @@ export function createMcpFactory(
   contentStore: ContentChangeStore = new ContentChangeStore(),
   screenshotStore: ScreenshotStore = new ScreenshotStore(),
   handoff: HandoffHub = new HandoffHub(),
+  cwd: string = process.cwd(),
 ): () => McpServer {
   return () => {
     const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION });
@@ -52,17 +54,21 @@ export function createMcpFactory(
           ' An optional pseudoState (":hover" | ":focus" | ":focus-visible" | ":active") indicates the change targets that pseudo-class state rather than the base style — apply it to the corresponding pseudo-class rule (e.g. :hover, :focus, :focus-visible, :active) instead of the default rule.' +
           ' An optional source.precision tells how the location was obtained: absent = build plugin location (exact); "exact" = React runtime location with a confirmed line; "line-unverified" = React runtime estimate whose line may be off by tens of lines — confirm by file, component name and selectorHint before editing.' +
           ' When hasScreenshot is true, call get_screenshot with the change id to inspect the cropped element image.' +
+          ' When resolvedFile is present and source.file does not exist in the current working directory, prefer opening resolvedFile (absolute path). When resolvedFileCandidates is present, multiple matching projects were found — confirm the target project before editing.' +
           ' For text edits and element removal changes, use list_pending_content_changes.',
         outputSchema: z.object({ changes: z.array(PendingChangeSchema) }),
         annotations: { readOnlyHint: true },
       },
-      () =>
-        jsonResult({
+      () => {
+        const pathCache = new Map<string, PathResolutionResult>();
+        return jsonResult({
           changes: store.listPending().map((item) => {
-            const base = withProtectionWarning(item);
-            return screenshotStore.has(item.id, 'change') ? { ...base, hasScreenshot: true } : base;
+            const withWarning = withProtectionWarning(item);
+            const withPath = withResolvedPath(withWarning, cwd, pathCache);
+            return screenshotStore.has(item.id, 'change') ? { ...withPath, hasScreenshot: true } : withPath;
           }),
-        }),
+        });
+      },
     );
 
     server.registerTool(
@@ -90,16 +96,20 @@ export function createMcpFactory(
           'Each comment has the source location (file:line:column, inherited), selector hint, page URL, body, status and id. ' +
           'Comments made on React apps without the build plugin also carry an optional component field (name, definition and call-site positions, owner chain, and location precision; line-unverified means the line is approximate). ' +
           'When hasScreenshot is true, call get_screenshot with the comment id to inspect the cropped element image. ' +
+          'When resolvedFile is present and source.file does not exist in the current working directory, prefer opening resolvedFile (absolute path). When resolvedFileCandidates is present, multiple matching projects were found — confirm the target project before editing. ' +
           'To apply a comment, open the source at the reported location (or the component definition when the element location is approximate), make the change the body asks for, then call mark_comments_resolved with its id.',
         outputSchema: z.object({ comments: z.array(ListedScreenCommentSchema) }),
         annotations: { readOnlyHint: true },
       },
-      () =>
-        jsonResult({
-          comments: commentStore
-            .listOpen()
-            .map((item) => (screenshotStore.has(item.id, 'comment') ? { ...item, hasScreenshot: true } : item)),
-        }),
+      () => {
+        const pathCache = new Map<string, PathResolutionResult>();
+        return jsonResult({
+          comments: commentStore.listOpen().map((item) => {
+            const withPath = withResolvedPath(item, cwd, pathCache);
+            return screenshotStore.has(item.id, 'comment') ? { ...withPath, hasScreenshot: true } : withPath;
+          }),
+        });
+      },
     );
 
     server.registerTool(
@@ -130,17 +140,21 @@ export function createMcpFactory(
           'Text may come from JSX literals, props, constants, or i18n keys — inspect the source to decide where to apply the change. ' +
           'Changes whose source is in a protected area carry a warning field; confirm with the user before editing the original.' +
           ' An optional viewport ({width, breakpoint}) records the window.innerWidth (px) and default breakpoint bucket (mobile <768, tablet <1024, desktop >=1024) at edit time.' +
-          ' When hasScreenshot is true, call get_screenshot with the content change id to inspect the cropped element image.',
+          ' When hasScreenshot is true, call get_screenshot with the content change id to inspect the cropped element image.' +
+          ' When resolvedFile is present and source.file does not exist in the current working directory, prefer opening resolvedFile (absolute path). When resolvedFileCandidates is present, multiple matching projects were found — confirm the target project before editing.',
         outputSchema: z.object({ changes: z.array(PendingContentChangeSchema) }),
         annotations: { readOnlyHint: true },
       },
-      () =>
-        jsonResult({
+      () => {
+        const pathCache = new Map<string, PathResolutionResult>();
+        return jsonResult({
           changes: contentStore.listPending().map((item) => {
-            const base = withProtectionWarning(item);
-            return screenshotStore.has(item.id, 'content_change') ? { ...base, hasScreenshot: true } : base;
+            const withWarning = withProtectionWarning(item);
+            const withPath = withResolvedPath(withWarning, cwd, pathCache);
+            return screenshotStore.has(item.id, 'content_change') ? { ...withPath, hasScreenshot: true } : withPath;
           }),
-        }),
+        });
+      },
     );
 
     server.registerTool(

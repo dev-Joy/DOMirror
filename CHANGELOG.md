@@ -2,6 +2,17 @@
 
 이 파일은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따르며, `z_skill_git_commit`이 `main`/`master` 커밋 시 버전과 함께 자동 갱신합니다.
 
+## [0.1.85] - 2026-12-02
+
+### Added
+
+- MCP 목록 도구(list_pending_changes·list_pending_comments·list_pending_content_changes)가 source.file을 서버 cwd 기준으로 탐색해 `resolvedFile`(절대 경로) 또는 `resolvedFileCandidates`(다중 후보)를 함께 반환
+- 경로 해석 모듈 `path-resolver.ts` 및 단위 테스트 추가
+
+### Changed
+
+- README에 "에이전트에 보내기"와 소스 반영 방식(요청 후 반영 / Handoff 대기 자동 반영) 안내 추가
+
 ## [0.1.84] - 2026-12-01
 
 ### Added

@@ -122,6 +122,8 @@ export const ProtectedAreaWarningSchema = z.object({
 export const PendingChangeSchema = StyleChangeSchema.extend({
   warning: ProtectedAreaWarningSchema.optional(),
   hasScreenshot: z.boolean().optional(),
+  resolvedFile: z.string().optional(),
+  resolvedFileCandidates: z.array(z.string()).optional(),
 });
 
 export const PostChangesRequestSchema = z.object({
@@ -167,6 +169,8 @@ export const ScreenCommentSchema = ScreenCommentInputSchema.extend({
 
 export const ListedScreenCommentSchema = ScreenCommentSchema.extend({
   hasScreenshot: z.boolean().optional(),
+  resolvedFile: z.string().optional(),
+  resolvedFileCandidates: z.array(z.string()).optional(),
 });
 
 export const PostCommentsRequestSchema = z.object({
@@ -217,11 +221,15 @@ export const PendingContentChangeSchema = z.discriminatedUnion('kind', [
     status: ChangeStatusSchema,
     warning: ProtectedAreaWarningSchema.optional(),
     hasScreenshot: z.boolean().optional(),
+    resolvedFile: z.string().optional(),
+    resolvedFileCandidates: z.array(z.string()).optional(),
   }),
   RemoveContentChangeInputSchema.extend({
     status: ChangeStatusSchema,
     warning: ProtectedAreaWarningSchema.optional(),
     hasScreenshot: z.boolean().optional(),
+    resolvedFile: z.string().optional(),
+    resolvedFileCandidates: z.array(z.string()).optional(),
   }),
 ]) satisfies z.ZodType<PendingContentChange>;
 

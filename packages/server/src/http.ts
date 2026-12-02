@@ -194,13 +194,14 @@ export function createHttpServer(opts: {
   screenshotStore?: ScreenshotStore;
   handoff?: HandoffHub;
   extensionId?: string;
+  cwd?: string;
 }): Server {
-  const { store, commentStore, extensionId } = opts;
+  const { store, commentStore, extensionId, cwd } = opts;
   const contentStore = opts.contentStore ?? new ContentChangeStore();
   const screenshotStore = opts.screenshotStore ?? new ScreenshotStore();
   const handoff = opts.handoff ?? new HandoffHub();
   const validateHost = localhostHostValidation();
-  const mcpHandler = createMcpHandler(createMcpFactory(store, commentStore, contentStore, screenshotStore, handoff));
+  const mcpHandler = createMcpHandler(createMcpFactory(store, commentStore, contentStore, screenshotStore, handoff, cwd));
   const mcpNodeHandler = toNodeHandler(mcpHandler, { maxRequestBodySize: MAX_BODY_BYTES });
 
   const server = createServer((req, res) => {

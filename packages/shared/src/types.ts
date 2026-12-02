@@ -92,7 +92,12 @@ export interface ProtectedAreaWarning {
   message: string;
 }
 
-export type PendingChange = StyleChange & { warning?: ProtectedAreaWarning; hasScreenshot?: boolean };
+export type PendingChange = StyleChange & {
+  warning?: ProtectedAreaWarning;
+  hasScreenshot?: boolean;
+  resolvedFile?: string;
+  resolvedFileCandidates?: string[];
+};
 
 export type StyleChangeInput = Omit<StyleChange, 'status'>;
 
@@ -160,7 +165,12 @@ export type ContentChange = TextContentChange | RemoveContentChange;
 
 export type ContentChangeInput = Omit<TextContentChange, 'status'> | Omit<RemoveContentChange, 'status'>;
 
-export type PendingContentChange = ContentChange & { warning?: ProtectedAreaWarning; hasScreenshot?: boolean };
+export type PendingContentChange = ContentChange & {
+  warning?: ProtectedAreaWarning;
+  hasScreenshot?: boolean;
+  resolvedFile?: string;
+  resolvedFileCandidates?: string[];
+};
 
 export interface PostContentChangesRequest {
   changes: ContentChangeInput[];
