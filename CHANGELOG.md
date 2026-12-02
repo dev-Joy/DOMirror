@@ -2,6 +2,20 @@
 
 이 파일은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따르며, `z_skill_git_commit`이 `main`/`master` 커밋 시 버전과 함께 자동 갱신합니다.
 
+## [0.1.88] - 2026-12-02
+
+### Added
+
+- 3D 레이어 분해도 뷰어에 접이식 컴포넌트 트리 사이드바(계층 트리·접기/펼치기·실시간 검색 필터·양방향 호버/선택·빠른 Pick) 추가
+- 2D 글래스 플로팅 헤더·하단 컨트롤 도크 및 카메라 프리셋(`Isometric`, `Front`, `Top`, `Side`)과 부드러운 전환 애니메이션 추가
+- 호버·선택 레이어의 직계 조상·자손 계층 하이라이트 및 비관련 레이어 디밍 기능 추가
+- `layer-model.ts` 계층 추적(`parentId`·탈락 부모 re-parent) 및 트리/관계 순수 헬퍼(`buildLayerTree`, `getRelatedLayerIds`, `CAMERA_PRESETS`) 추가
+
+### Changed
+
+- 3D 레이어 뷰어(`exploded-view.ts`)를 React Anatomy 수준의 다크 캔버스·미니멀 글래스 레이어 카드 UI로 전면 개편 (Shadow DOM `.ev-backdrop` + `--ev-*` 격리 및 `preserve-3d` 평탄화 방지 유지)
+- React Fiber / DOM Fallback 레이어 수집기(`layer-collect.ts`)가 DFS 순회 시 부모 인덱스(`parentIndex`)를 기록하도록 개선
+
 ## [0.1.87] - 2026-12-02
 
 ### Added

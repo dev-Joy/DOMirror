@@ -110,6 +110,12 @@ describe('collectFiberLayers', () => {
       ['Card', 1, [1, 0], '/Users/dev/project/src/Card.tsx'],
       ['Anonymous', 2, [1, 0, 0], 'src/components/Button.tsx'],
     ]);
+    // 동일 domPath 래퍼 중첩에서도 DFS 기반 parentId 계층이 유지된다.
+    expect(snapshot?.layers.map((l) => [l.id, l.parentId])).toEqual([
+      ['L-0', null],
+      ['L-1', 'L-0'],
+      ['L-2', 'L-1'],
+    ]);
   });
 
   it('DevTools hook 없이 DOM __reactFiber$ Zero-config 경로로 루트를 찾아 수집한다', () => {
@@ -238,5 +244,34 @@ describe('collectDomFallbackLayers', () => {
     expect(snapshot.truncated).toBe(true);
     expect(snapshot.layers).toHaveLength(2);
     expect(snapshot.layers.map((l) => l.name)).toEqual(['div#box-4', 'div#box-3']);
+  });
+
+  it('DOM 중첩 계층에 parentId를 기록하고 visibility:hidden 부모는 건너뛰어 조상으로 re-parent한다', () => {
+    const leaf = makeEl('BUTTON', {
+      id: 'cta',
+      rect: { left: 20, top: 20, width: 100, height: 32 },
+      style: { visibility: 'visible' },
+    });
+    const hiddenMid = makeEl('DIV', {
+      id: 'hidden-mid',
+      style: { visibility: 'hidden' },
+      children: [leaf],
+    });
+    const container = makeEl('MAIN', {
+      id: 'app',
+      rect: { left: 0, top: 0, width: 800, height: 600 },
+      children: [hiddenMid],
+    });
+    const { doc } = makeDoc([container]);
+
+    const snapshot = collectDomFallbackLayers(doc, {
+      viewport: VIEWPORT,
+      getStyle: (el) => (el as FakeElement).style ?? null,
+    });
+
+    expect(snapshot.layers.map((l) => [l.name, l.id, l.parentId])).toEqual([
+      ['main#app', 'L-0', null],
+      ['button#cta', 'L-1', 'L-0'],
+    ]);
   });
 });

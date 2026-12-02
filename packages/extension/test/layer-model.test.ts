@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildDomPath,
+  buildLayerTree,
+  CAMERA_PRESETS,
   clampCamera,
   DEFAULT_CAMERA,
   DRAG_THRESHOLD_PX,
+  getRelatedLayerIds,
   isLayerSnapshot,
   isRectInViewport,
   MAX_LAYERS,
@@ -12,6 +15,7 @@ import {
   resolveDomPath,
   sameDomPath,
   type DomPathNode,
+  type LayerNode,
   type LayerSnapshot,
   type RawLayerInput,
 } from '../src/layer-model.js';
@@ -123,6 +127,33 @@ describe('normalizeLayers', () => {
     expect(layers).toEqual([]);
     expect(truncated).toBe(true);
   });
+
+  it('중간 부모가 뷰포트 필터링이나 상한 절단으로 탈락하면 가장 가까운 생존 조상으로 re-parent한다', () => {
+    const raw: RawLayerInput[] = [
+      { name: 'Root', depth: 0, rect: { x: 0, y: 0, width: 500, height: 500 }, domPath: [1, 0], isReact: true, parentIndex: null },
+      { name: 'OffscreenParent', depth: 1, rect: { x: -500, y: 0, width: 100, height: 100 }, domPath: [1, 0, 0], isReact: true, parentIndex: 0 },
+      { name: 'ChildOfOffscreen', depth: 2, rect: { x: 10, y: 10, width: 80, height: 80 }, domPath: [1, 0, 0, 0], isReact: true, parentIndex: 1 },
+      { name: 'OrphanOutOfRange', depth: 1, rect: { x: 20, y: 20, width: 60, height: 60 }, domPath: [1, 1], isReact: true, parentIndex: 99 },
+    ];
+
+    const { layers } = normalizeLayers(raw, viewport);
+    const byName = new Map(layers.map((l) => [l.name, l]));
+    expect(byName.get('Root')?.parentId).toBeNull();
+    expect(byName.get('ChildOfOffscreen')?.parentId).toBe(byName.get('Root')?.id);
+    expect(byName.get('OrphanOutOfRange')?.parentId).toBeNull();
+  });
+
+  it('순환 parentIndex 참조를 무한 루프 없이 null로 안전하게 방어한다', () => {
+    const raw: RawLayerInput[] = [
+      { name: 'DroppedA', depth: 0, rect: { x: -200, y: 0, width: 50, height: 50 }, domPath: [1, 0], isReact: true, parentIndex: 1 },
+      { name: 'DroppedB', depth: 1, rect: { x: -200, y: 0, width: 50, height: 50 }, domPath: [1, 1], isReact: true, parentIndex: 0 },
+      { name: 'Survivor', depth: 2, rect: { x: 10, y: 10, width: 50, height: 50 }, domPath: [1, 2], isReact: true, parentIndex: 0 },
+    ];
+
+    const { layers } = normalizeLayers(raw, viewport);
+    expect(layers).toHaveLength(1);
+    expect(layers[0].parentId).toBeNull();
+  });
 });
 
 describe('buildDomPath / resolveDomPath / sameDomPath', () => {
@@ -204,6 +235,16 @@ describe('isLayerSnapshot', () => {
     expect(isLayerSnapshot({ ...valid, layers: [{ ...valid.layers[0], file: '' }] })).toBe(false);
     expect(isLayerSnapshot({ ...valid, layers: [{ ...valid.layers[0], isReact: 'yes' }] })).toBe(false);
   });
+
+  it('parentId는 undefined·null·비어 있지 않은 문자열만 허용하고 그 외는 거부한다', () => {
+    expect(isLayerSnapshot({ ...valid, layers: [{ ...valid.layers[0], parentId: undefined }] })).toBe(true);
+    expect(isLayerSnapshot({ ...valid, layers: [{ ...valid.layers[0], parentId: null }] })).toBe(true);
+    expect(isLayerSnapshot({ ...valid, layers: [{ ...valid.layers[0], parentId: 'L-0' }] })).toBe(true);
+
+    expect(isLayerSnapshot({ ...valid, layers: [{ ...valid.layers[0], parentId: '' }] })).toBe(false);
+    expect(isLayerSnapshot({ ...valid, layers: [{ ...valid.layers[0], parentId: 123 }] })).toBe(false);
+    expect(isLayerSnapshot({ ...valid, layers: [{ ...valid.layers[0], parentId: {} }] })).toBe(false);
+  });
 });
 
 describe('normalizeLayerSnapshot (INT-017 AC-8)', () => {
@@ -251,5 +292,78 @@ describe('normalizeLayerSnapshot (INT-017 AC-8)', () => {
       ],
     };
     expect(normalizeLayerSnapshot(snapshot)).toBe(snapshot);
+  });
+});
+
+describe('CAMERA_PRESETS / buildLayerTree / getRelatedLayerIds', () => {
+  const makeLayer = (id: string, name: string, depth: number, parentId?: string | null): LayerNode => ({
+    id,
+    name,
+    depth,
+    rect: { x: 0, y: 0, width: 100, height: 50 },
+    domPath: [1, depth],
+    isReact: true,
+    ...(parentId !== undefined ? { parentId } : {}),
+  });
+
+  it('CAMERA_PRESETS는 4종 시점을 정의하고 clampCamera 허용 범위 안에 있다', () => {
+    expect(CAMERA_PRESETS.map((p) => p.id)).toEqual(['isometric', 'front', 'top', 'side']);
+    for (const preset of CAMERA_PRESETS) {
+      const clamped = clampCamera({ ...preset.camera, spacing: DEFAULT_CAMERA.spacing });
+      expect(clamped.rotateX).toBe(preset.camera.rotateX);
+      expect(clamped.rotateY).toBe(preset.camera.rotateY);
+      expect(clamped.scale).toBe(preset.camera.scale);
+    }
+  });
+
+  it('buildLayerTree는 parentId 계층 트리를 구성하고 고아·undefined·중복 ID·순환 참조를 안전하게 처리한다', () => {
+    const layers: LayerNode[] = [
+      makeLayer('L-0', 'App', 0, null),
+      makeLayer('L-1', 'Card', 1, 'L-0'),
+      makeLayer('L-2', 'Button', 2, 'L-1'),
+      makeLayer('L-3', 'LegacyNoParent', 0),
+      makeLayer('L-4', 'Orphan', 1, 'L-999'),
+      makeLayer('L-1', 'DuplicateId', 1, 'L-0'),
+    ];
+
+    const roots = buildLayerTree(layers);
+    expect(roots.map((r) => r.layer.id)).toEqual(['L-0', 'L-3', 'L-4']);
+    expect(roots[0].children.map((c) => c.layer.id)).toEqual(['L-1']);
+    expect(roots[0].children[0].children.map((c) => c.layer.id)).toEqual(['L-2']);
+
+    const cyclic: LayerNode[] = [
+      makeLayer('A', 'A', 0, 'B'),
+      makeLayer('B', 'B', 1, 'A'),
+      makeLayer('C', 'C', 2, 'C'),
+    ];
+    const cyclicRoots = buildLayerTree(cyclic);
+    expect(cyclicRoots.map((r) => r.layer.id)).toEqual(['A', 'B', 'C']);
+  });
+
+  it('getRelatedLayerIds는 대상 기준 조상·자손 집합을 반환하고 순환 참조에서 안전하게 종료한다', () => {
+    const layers: LayerNode[] = [
+      makeLayer('L-0', 'App', 0, null),
+      makeLayer('L-1', 'Layout', 1, 'L-0'),
+      makeLayer('L-2', 'Card', 2, 'L-1'),
+      makeLayer('L-3', 'Button', 3, 'L-2'),
+      makeLayer('L-4', 'Sidebar', 1, 'L-0'),
+    ];
+
+    const rel = getRelatedLayerIds(layers, 'L-2');
+    expect(rel.targetId).toBe('L-2');
+    expect([...rel.ancestorIds].sort()).toEqual(['L-0', 'L-1']);
+    expect([...rel.descendantIds]).toEqual(['L-3']);
+
+    const missing = getRelatedLayerIds(layers, 'L-404');
+    expect(missing.ancestorIds.size).toBe(0);
+    expect(missing.descendantIds.size).toBe(0);
+
+    const cyclic: LayerNode[] = [
+      makeLayer('A', 'A', 0, 'B'),
+      makeLayer('B', 'B', 1, 'A'),
+    ];
+    const cyclicRel = getRelatedLayerIds(cyclic, 'A');
+    expect([...cyclicRel.ancestorIds]).toEqual(['B']);
+    expect([...cyclicRel.descendantIds]).toEqual(['B']);
   });
 });

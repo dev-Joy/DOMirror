@@ -237,12 +237,14 @@ export function collectFiberLayers(doc: CollectDocumentLike, options: FiberColle
 
   for (const root of roots) {
     if (hitVisitLimit) break;
-    const stack: Array<{ fiber: FiberLike; depth: number }> = [{ fiber: root, depth: 0 }];
+    const stack: Array<{ fiber: FiberLike; depth: number; parentRawIndex: number | null }> = [
+      { fiber: root, depth: 0, parentRawIndex: null },
+    ];
 
     while (stack.length > 0) {
       const entry = stack.pop();
       if (!entry) continue;
-      const { fiber, depth } = entry;
+      const { fiber, depth, parentRawIndex } = entry;
       if (seen.has(fiber)) continue;
       if (visited >= visitLimit) {
         hitVisitLimit = true;
@@ -252,6 +254,7 @@ export function collectFiberLayers(doc: CollectDocumentLike, options: FiberColle
       visited += 1;
 
       const isComponent = COMPONENT_TAGS.has(fiber.tag);
+      let childParentRawIndex = parentRawIndex;
       if (isComponent) {
         const host = findRepresentativeHost(fiber, doc, options.isExcluded, isVisible);
         if (host) {
@@ -270,14 +273,22 @@ export function collectFiberLayers(doc: CollectDocumentLike, options: FiberColle
               },
               domPath,
               isReact: true,
+              parentIndex: parentRawIndex,
               ...(file !== undefined ? { file } : {}),
             });
+            childParentRawIndex = raw.length - 1;
           }
         }
       }
 
-      if (fiber.sibling) stack.push({ fiber: fiber.sibling, depth });
-      if (fiber.child) stack.push({ fiber: fiber.child, depth: isComponent ? depth + 1 : depth });
+      if (fiber.sibling) stack.push({ fiber: fiber.sibling, depth, parentRawIndex });
+      if (fiber.child) {
+        stack.push({
+          fiber: fiber.child,
+          depth: isComponent ? depth + 1 : depth,
+          parentRawIndex: childParentRawIndex,
+        });
+      }
     }
   }
 
@@ -323,10 +334,10 @@ export function collectDomFallbackLayers(doc: CollectDocumentLike, options: DomF
   const maxLayers = options.maxLayers ?? MAX_LAYERS;
   const getStyle = options.getStyle ?? defaultGetStyle;
 
-  const stack: Array<{ el: MeasurableElement; depth: number }> = [];
+  const stack: Array<{ el: MeasurableElement; depth: number; parentRawIndex: number | null }> = [];
   for (let i = doc.body.children.length - 1; i >= 0; i -= 1) {
     const child = doc.body.children[i];
-    if (child) stack.push({ el: child, depth: 0 });
+    if (child) stack.push({ el: child, depth: 0, parentRawIndex: null });
   }
 
   const raw: RawLayerInput[] = [];
@@ -340,7 +351,7 @@ export function collectDomFallbackLayers(doc: CollectDocumentLike, options: DomF
     }
     const entry = stack.pop();
     if (!entry) continue;
-    const { el, depth } = entry;
+    const { el, depth, parentRawIndex } = entry;
     visited += 1;
 
     if (EXCLUDED_TAGS.has(el.tagName.toUpperCase()) || options.isExcluded?.(el)) continue;
@@ -348,24 +359,27 @@ export function collectDomFallbackLayers(doc: CollectDocumentLike, options: DomF
     const style = getStyle(el);
     if (style?.display === 'none') continue;
 
-    for (let i = el.children.length - 1; i >= 0; i -= 1) {
-      const child = el.children[i];
-      if (child) stack.push({ el: child, depth: depth + 1 });
+    let childParentRawIndex = parentRawIndex;
+    if (style?.visibility !== 'hidden') {
+      const rect = el.getBoundingClientRect();
+      const domPath = buildDomPath(el, doc.documentElement);
+      if (domPath && domPath.length > 0) {
+        raw.push({
+          name: domLayerLabel(el),
+          depth,
+          rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
+          domPath,
+          isReact: false,
+          parentIndex: parentRawIndex,
+        });
+        childParentRawIndex = raw.length - 1;
+      }
     }
 
-    if (style?.visibility === 'hidden') continue;
-
-    const rect = el.getBoundingClientRect();
-    const domPath = buildDomPath(el, doc.documentElement);
-    if (!domPath || domPath.length === 0) continue;
-
-    raw.push({
-      name: domLayerLabel(el),
-      depth,
-      rect: { x: rect.left, y: rect.top, width: rect.width, height: rect.height },
-      domPath,
-      isReact: false,
-    });
+    for (let i = el.children.length - 1; i >= 0; i -= 1) {
+      const child = el.children[i];
+      if (child) stack.push({ el: child, depth: depth + 1, parentRawIndex: childParentRawIndex });
+    }
   }
 
   const { layers, truncated } = normalizeLayers(raw, viewport, maxLayers, hitVisitLimit);

@@ -17,6 +17,7 @@ export interface LayerNode {
   readonly domPath: readonly number[];
   readonly isReact: boolean;
   readonly file?: string;
+  readonly parentId?: string | null;
 }
 
 export interface LayerSnapshot {
@@ -40,6 +41,26 @@ export interface RawLayerInput {
   readonly domPath: readonly number[];
   readonly isReact: boolean;
   readonly file?: string;
+  readonly parentIndex?: number | null;
+}
+
+export type CameraPresetId = 'isometric' | 'front' | 'top' | 'side';
+
+export interface CameraPreset {
+  readonly id: CameraPresetId;
+  readonly label: string;
+  readonly camera: Pick<CameraState, 'rotateX' | 'rotateY' | 'scale'>;
+}
+
+export interface LayerTreeNode {
+  readonly layer: LayerNode;
+  readonly children: LayerTreeNode[];
+}
+
+export interface RelatedLayerIds {
+  readonly targetId: string;
+  readonly ancestorIds: ReadonlySet<string>;
+  readonly descendantIds: ReadonlySet<string>;
 }
 
 export interface DomPathNode {
@@ -56,6 +77,13 @@ export const DEFAULT_CAMERA: CameraState = {
   scale: 0.85,
   spacing: 24,
 };
+
+export const CAMERA_PRESETS: readonly CameraPreset[] = [
+  { id: 'isometric', label: 'Isometric', camera: { rotateX: 55, rotateY: -25, scale: 0.85 } },
+  { id: 'front', label: 'Front', camera: { rotateX: 0, rotateY: 0, scale: 0.9 } },
+  { id: 'top', label: 'Top', camera: { rotateX: 78, rotateY: 0, scale: 0.85 } },
+  { id: 'side', label: 'Side', camera: { rotateX: 12, rotateY: -65, scale: 0.85 } },
+];
 
 function clampFinite(value: number | undefined, fallback: number, min: number, max: number): number {
   const candidate = value !== undefined && Number.isFinite(value) ? value : fallback;
@@ -112,16 +140,20 @@ export function normalizeLayers(
 ): { layers: LayerNode[]; truncated: boolean } {
   const limit = Number.isInteger(maxLayers) && maxLayers > 0 ? maxLayers : MAX_LAYERS;
 
-  const filtered = raw.filter(
-    (item) => Number.isFinite(item.depth) && isRectInViewport(item.rect, viewport) && isValidDomPath(item.domPath),
-  );
+  const filtered: Array<{ readonly item: RawLayerInput; readonly rawIndex: number }> = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const item = raw[i];
+    if (Number.isFinite(item.depth) && isRectInViewport(item.rect, viewport) && isValidDomPath(item.domPath)) {
+      filtered.push({ item, rawIndex: i });
+    }
+  }
 
   const overLimit = filtered.length > limit;
   const selected = overLimit
     ? [...filtered]
         .sort((a, b) => {
-          if (a.depth !== b.depth) return a.depth - b.depth;
-          return b.rect.width * b.rect.height - a.rect.width * a.rect.height;
+          if (a.item.depth !== b.item.depth) return a.item.depth - b.item.depth;
+          return b.item.rect.width * b.item.rect.height - a.item.rect.width * a.item.rect.height;
         })
         .slice(0, limit)
     : [...filtered];
@@ -130,14 +162,33 @@ export function normalizeLayers(
     return { layers: [], truncated: hitVisitLimit || overLimit };
   }
 
-  let minDepth = selected[0].depth;
+  let minDepth = selected[0].item.depth;
   for (let i = 1; i < selected.length; i += 1) {
-    if (selected[i].depth < minDepth) minDepth = selected[i].depth;
+    if (selected[i].item.depth < minDepth) minDepth = selected[i].item.depth;
   }
 
-  selected.sort((a, b) => a.depth - b.depth);
+  selected.sort((a, b) => a.item.depth - b.item.depth);
 
-  const layers: LayerNode[] = selected.map((item, idx) => {
+  const rawIndexToId = new Map<number, string>();
+  for (let idx = 0; idx < selected.length; idx += 1) {
+    rawIndexToId.set(selected[idx].rawIndex, `L-${idx}`);
+  }
+
+  const resolveSurvivingParentId = (startRawIndex: number): string | null => {
+    const visited = new Set<number>([startRawIndex]);
+    let cursor = raw[startRawIndex]?.parentIndex;
+    while (typeof cursor === 'number' && Number.isInteger(cursor) && cursor >= 0 && cursor < raw.length) {
+      if (visited.has(cursor)) return null;
+      visited.add(cursor);
+      const survivingId = rawIndexToId.get(cursor);
+      if (survivingId !== undefined) return survivingId;
+      cursor = raw[cursor]?.parentIndex;
+    }
+    return null;
+  };
+
+  const layers: LayerNode[] = selected.map((entry, idx) => {
+    const { item, rawIndex } = entry;
     const base: LayerNode = {
       id: `L-${idx}`,
       name: item.name,
@@ -150,6 +201,7 @@ export function normalizeLayers(
       },
       domPath: [...item.domPath],
       isReact: item.isReact,
+      parentId: resolveSurvivingParentId(rawIndex),
     };
     return item.file !== undefined && item.file !== '' ? { ...base, file: item.file } : base;
   });
@@ -238,6 +290,7 @@ function isLayerNode(value: unknown): value is LayerNode {
     domPath?: unknown;
     isReact?: unknown;
     file?: unknown;
+    parentId?: unknown;
   };
   if (typeof n.id !== 'string' || n.id === '') return false;
   if (typeof n.name !== 'string' || n.name === '') return false;
@@ -246,6 +299,9 @@ function isLayerNode(value: unknown): value is LayerNode {
   if (!isValidDomPath(n.domPath)) return false;
   if (typeof n.isReact !== 'boolean') return false;
   if (n.file !== undefined && (typeof n.file !== 'string' || n.file === '')) return false;
+  if (n.parentId !== undefined && n.parentId !== null && (typeof n.parentId !== 'string' || n.parentId === '')) {
+    return false;
+  }
   return true;
 }
 
@@ -292,4 +348,103 @@ export function normalizeLayerSnapshot(snapshot: LayerSnapshot, root?: string | 
     return { ...layer, file };
   });
   return changed ? { ...snapshot, layers } : snapshot;
+}
+
+/**
+ * 평탄화된 `LayerNode` 배열을 `parentId` 기반 계층 트리로 구성한다.
+ * 고아 노드·`parentId: undefined`·중복 ID·순환 참조를 안전하게 방어한다.
+ */
+export function buildLayerTree(layers: readonly LayerNode[]): LayerTreeNode[] {
+  const nodeMap = new Map<string, LayerTreeNode>();
+  const ordered: LayerTreeNode[] = [];
+
+  for (const layer of layers) {
+    if (nodeMap.has(layer.id)) continue;
+    const treeNode: LayerTreeNode = { layer, children: [] };
+    nodeMap.set(layer.id, treeNode);
+    ordered.push(treeNode);
+  }
+
+  const wouldCreateCycle = (childId: string, parentId: string): boolean => {
+    if (childId === parentId) return true;
+    const visited = new Set<string>([childId]);
+    let cursor: string | null | undefined = parentId;
+    while (cursor) {
+      if (visited.has(cursor)) return true;
+      visited.add(cursor);
+      const node = nodeMap.get(cursor);
+      if (!node) return false;
+      cursor = node.layer.parentId;
+    }
+    return false;
+  };
+
+  const roots: LayerTreeNode[] = [];
+  for (const treeNode of ordered) {
+    const parentId = treeNode.layer.parentId;
+    if (parentId && nodeMap.has(parentId) && !wouldCreateCycle(treeNode.layer.id, parentId)) {
+      const parentNode = nodeMap.get(parentId);
+      if (parentNode) {
+        parentNode.children.push(treeNode);
+        continue;
+      }
+    }
+    roots.push(treeNode);
+  }
+
+  return roots;
+}
+
+/**
+ * 대상 레이어 ID 기준 직계 조상 ID 집합과 전체 자손 ID 집합을 계산한다.
+ * 순환 참조·고아 노드·중복 ID에 대해 무한 루프 없이 안전하게 종료한다.
+ */
+export function getRelatedLayerIds(layers: readonly LayerNode[], targetId: string): RelatedLayerIds {
+  const byId = new Map<string, LayerNode>();
+  const childrenByParent = new Map<string, string[]>();
+
+  for (const layer of layers) {
+    if (byId.has(layer.id)) continue;
+    byId.set(layer.id, layer);
+    if (layer.parentId && layer.parentId !== layer.id) {
+      let bucket = childrenByParent.get(layer.parentId);
+      if (!bucket) {
+        bucket = [];
+        childrenByParent.set(layer.parentId, bucket);
+      }
+      bucket.push(layer.id);
+    }
+  }
+
+  const ancestorIds = new Set<string>();
+  const target = byId.get(targetId);
+  if (target) {
+    const visited = new Set<string>([targetId]);
+    let cursor = target.parentId;
+    while (cursor && byId.has(cursor) && !visited.has(cursor)) {
+      visited.add(cursor);
+      ancestorIds.add(cursor);
+      cursor = byId.get(cursor)?.parentId;
+    }
+  }
+
+  const descendantIds = new Set<string>();
+  if (target) {
+    const visited = new Set<string>([targetId]);
+    const stack: string[] = [...(childrenByParent.get(targetId) ?? [])];
+    while (stack.length > 0) {
+      const id = stack.pop();
+      if (!id || visited.has(id)) continue;
+      visited.add(id);
+      descendantIds.add(id);
+      const children = childrenByParent.get(id);
+      if (children) {
+        for (const childId of children) {
+          if (!visited.has(childId)) stack.push(childId);
+        }
+      }
+    }
+  }
+
+  return { targetId, ancestorIds, descendantIds };
 }
