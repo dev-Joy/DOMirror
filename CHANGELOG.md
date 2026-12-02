@@ -2,6 +2,12 @@
 
 이 파일은 [Keep a Changelog](https://keepachangelog.com/ko/1.1.0/) 형식을 따르며, `z_skill_git_commit`이 `main`/`master` 커밋 시 버전과 함께 자동 갱신합니다.
 
+## [0.1.86] - 2026-12-02
+
+### Changed
+
+- INT-026(변경·코멘트 처리 상태 3단계와 에이전트 핸드오프 대기 도구) 검증·완료 전이(`done/` 이동, `result.md` 작성, `INDEX.md` 갱신) 및 신규 planned intent 문서 반영
+
 ## [0.1.85] - 2026-12-02
 
 ### Added

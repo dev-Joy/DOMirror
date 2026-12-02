@@ -1,16 +1,17 @@
 # Intent Index
 > 이 파일은 `docs/intent/` 폴더 스캔 결과로 재작성되는 대장입니다. 직접 편집하지 않습니다.
-> Last updated: 2026-12-01
+> Last updated: 2026-12-02
 
 ## 요약
 | 상태 | planned | active | hold | done | cancel | **합계** |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| 건수 | 1 | 0 | 0 | 25 | 0 | **26** |
+| 건수 | 2 | 0 | 0 | 26 | 0 | **28** |
 
 ## Planned (미착수)
 | ID | 제목 | 우선순위 | 태스크 | 갱신 |
 | :--- | :--- | :--- | :--- | :--- |
-| [INT-026](planned/INT-026-change-status-handoff-wait/intent.md) | 변경·코멘트 처리 상태 3단계와 에이전트 핸드오프 대기 도구 | P2 | 0/1 | 2026-12-01 |
+| [INT-20261202-132804](planned/INT-20261202-132804-external-lib-css-layer-override/intent.md) | 외부 라이브러리 스타일 변경 시 CSS @layer 기반 내부 override 적용 | P2 | 0/1 | 2026-12-02 |
+| [INT-20261202-132805](planned/INT-20261202-132805-3d-exploded-view-ui-redesign/intent.md) | 3D 레이어 뷰어 UI 개편 (React Anatomy 수준) | P2 | 0/1 | 2026-12-02 |
 
 ## Active (작업 중)
 | ID | 제목 | 우선순위 | 태스크 | 갱신 |
@@ -48,6 +49,7 @@
 | [INT-023](done/INT-023-element-screenshot-mcp/intent.md) | 요소·코멘트 단위 스크린샷 캡처와 MCP 제공 | 2026-12-01 | `@domirror/shared` 스크린샷 계약, 서버 `ScreenshotStore`·`POST /screenshots`·MCP `get_screenshot` 및 `hasScreenshot?` 연동, 익스텐션 요소 캡처·크롭·비차단 전송(`manifest.json` 권한 무변경)·`README.md` 반영(6/6, 커밋 `dea1f53`, `v0.1.80`). `lint`·`typecheck`·`build`·`test`(53파일 719건) Exit 0, 게이트 필수(하드) 2-pass `PASS_WITH_NOTES` ([result.md](done/INT-023-element-screenshot-mcp/result.md)) |
 | [INT-024](done/INT-024-pseudo-state-inspect-force/intent.md) | 의사 상태(:hover·:focus·:active) 스타일 조회·강제와 상태별 편집 | 2026-12-01 | `@domirror/shared`·`@domirror/server` 선택 필드 `pseudoState` 계약 및 MCP 설명, 익스텐션 상태 머신 스캐너·`PseudoStateController` 복제 주입·`applier` 인라인 유예/복원·4종 토글 UI/라이프사이클·`README.md` 구현(7/7, `manifest.json`·`package.json` 무변경). `typecheck`·`oxlint` 0건·`build`·`vitest`(54파일 753건)·`ego-browser` v2.2.1 브라우저 실측 통과, 게이트 필수(하드) 2-pass `PASS` ([result.md](done/INT-024-pseudo-state-inspect-force/result.md)) |
 | [INT-025](done/INT-025-preview-toggle-export/intent.md) | 원본↔변경 미리보기 일괄 토글과 변경 내역 파일 내보내기 | 2026-12-01 | `AppliedStyles`·`EditTracker`·`PseudoStateController`·`ContentPreviewer`·`ContentEditTracker` 미리보기 일괄 일시 해제/복원, `export.ts` JSON(화이트리스트·`props` 비노출)·CSS(셀렉터 그룹화·`*/` 이스케이프)·`Blob` 다운로드, `panel.ts`·`content.ts`(E-7 순서 불변식·자동 복귀 4지점)·`README.md` 구현(6/6, 계약·설정·외부 의존성 변경 0건). `typecheck`·`oxlint` 0건·`vitest`(55파일 770건)·`pnpm -r build` Exit 0, 게이트 조건부-실행 1-pass `PASS_WITH_NOTES` ([result.md](done/INT-025-preview-toggle-export/result.md)) |
+| [INT-026](done/INT-026-change-status-handoff-wait/intent.md) | 변경·코멘트 처리 상태 3단계와 에이전트 핸드오프 대기 도구 | 2026-12-02 | `@domirror/shared` 상태 3단계·`StatusResponse` 계약, `@domirror/server` 3개 저장소 `setStatus`·`HandoffHub`·`GET /status`·MCP `set_status`/`wait_for_handoff`, `@domirror/extension` `status-tracker.ts`·5초 폴링·헤드 요약 배지·코멘트 상태 표시·`README.md` 구현(커밋 `62191a6`, `v0.1.84`, 기존 6개 MCP 도구·INT-003 호환 무변경). `typecheck`·`oxlint` 0건·`vitest`(59파일 809건)·`build` Exit 0, 게이트 필수(하드) 2-pass `PASS_WITH_NOTES` ([result.md](done/INT-026-change-status-handoff-wait/result.md)) |
 
 ## Cancelled (취소)
 | ID | 제목 | 취소 사유 | 취소일 |

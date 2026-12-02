@@ -1,10 +1,10 @@
 ---
 id: INT-026
 title: 변경·코멘트 처리 상태 3단계와 에이전트 핸드오프 대기 도구
-status: planned
+status: done
 priority: P2
 created: 2026-12-01
-updated: 2026-12-01
+updated: 2026-12-02
 updated_at: 2026-12-01T17:50:47+09:00
 ---
 
@@ -43,4 +43,10 @@ updated_at: 2026-12-01T17:50:47+09:00
 - [x] 상태 변경 도구 형태는? ① 통합 도구 `set_status({kind, ids, status})` 신규 + 기존 mark 도구 유지 ② 종류별 `mark_*_in_progress` 도구 3개 추가. 권장안: ① (도구 수 증가 최소, 기존 도구 하위 호환) → 답변: ① 통합 도구 `set_status({kind, ids, status})` 신규 + 기존 `mark_*` 도구 3개 유지 (2026-12-01)
 
 ## 작업 (Tasks)
-- [ ] T-01 [P2] (착수 시 분해 예정)
+- [x] T-01 [P2] (착수 시 분해 예정) (2026-12-02)
+
+## 결과
+- 완료일: 2026-12-02
+- `@domirror/shared` 상태 3단계·`StatusResponse` 계약, `@domirror/server` 3개 저장소 `setStatus`·`HandoffHub`·`GET /status`·MCP `set_status`/`wait_for_handoff`, `@domirror/extension` `status-tracker.ts`·5초 폴링·헤드 요약 배지·코멘트 상태 표시 및 `README.md`를 구현했다(커밋 `62191a6`, `v0.1.84`, 32개 파일 +1481/-58, 기존 6개 MCP 도구·INT-003 호환 무변경).
+- Tier 3 검증(`typecheck`·`oxlint` 0건·`vitest` 59파일 809건·`pnpm build`) Exit 0 및 정합성 게이트 `필수(하드)` 2-pass `PASS_WITH_NOTES`(1차 요구 46/46·컨벤션 13/13, 2차 반증 16건·신규 결함 0건, AC-9 MV3 언팩 브라우저 로드 불가 비차단 NOTE)를 통과했다.
+- 상세: [result.md](result.md)
